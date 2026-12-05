@@ -726,7 +726,6 @@ tr.lc-row:hover td{background:var(--soft)}
       <div><label data-t="fDue"></label><input type="date" id="faDue" class="efinput"></div>
       <div><label data-t="fRevised"></label><input type="date" id="faRevised" class="efinput"></div>
       <div><label data-t="fFinishWork"></label><input type="date" id="faFinishWork" class="efinput"></div>
-      <div><label data-t="fProgress"></label><input type="number" step="any" min="0" max="100" id="faProg" class="efinput"></div>
       <div><label data-t="fCost"></label><input type="number" step="any" id="faCost" class="efinput"></div>
       <div><label data-t="fPayment"></label><input type="number" step="any" id="faPayment" class="efinput"></div>
       <div><label data-t="fSubtasks"></label><input type="number" step="1" min="0" id="faSubtasks" class="efinput"></div>
@@ -779,6 +778,9 @@ tr.lc-row:hover td{background:var(--soft)}
 </div>
 <script>
 const SHEET_CSV_URL = 'https://docs.google.com/spreadsheets/d/1LVyKMJRTGdK0Kc3hTK3wntWi116Sfmwa8WUwIhUiptw/gviz/tq?tqx=out:csv&gid=1460669279';
+/* v10.91: WORKFLOW_LOG as a public CSV (same gviz pattern, sheet name
+   instead of gid) — the source for automatic-progress step counts. */
+const WF_LOG_CSV_URL = SHEET_CSV_URL.split('&gid=')[0] + '&sheet=WORKFLOW_LOG';
 /* ── v10: built-in script URL (empty until the owner deploys script v4 and
    the /exec URL is embedded here by rebuilding). When set, Setup asks only
    for the 6-digit token — the URL field comes prefilled and read-only. ── */
@@ -860,10 +862,10 @@ insLargestT:'Largest project: {name}',insLargestB:'<b>{unit}</b> · tentative co
 insMore:'<br>…and {n} more (see Project List).',insNothing:'Nothing to flag in the selected data.',
 nodata:'No data in the selected filters',
 badgeOverdue:'⚠ {d}d overdue',badgeDueToday:'⏳ Due today',badgeDueIn:'⏳ Due in {d}d',
-dtFields:'Fields',dtProgress:'Progress',dtComment:'Latest Comment',dtDesc:'Description',dtEdit:'✏️ Edit',dtClose:'✖ Close',
+dtFields:'Fields',dtProgress:'Progress',dtComment:'Comments',dtDesc:'Description',dtEdit:'✏️ Edit',dtClose:'✖ Close',
 fPriority:'Priority',fStart:'Start Date',fDue:'Due Date',fRevised:'Revised Finish Date',fFinishWork:'Finish Work',
 fProgress:'Progress (%)',fCost:'Tentative Cost (BDT)',fPayment:'Payment (BDT)',
-fSubtasks:'Subtasks',fComment:'Latest Comment',fDesc:'Description',fTaskId:'Task ID',fUnit:'Unit *',fTask:'Project Name *',fStatus:'Status',fAssignee:'Assignee',fBst:'Budget Status',fMatst:'Materials Status',
+fSubtasks:'Subtasks',fComment:'Comments',fDesc:'Description',fTaskId:'Task ID',fUnit:'Unit *',fTask:'Project Name *',fStatus:'Status',fAssignee:'Assignee',fBst:'Budget Status',fMatst:'Materials Status',
 fTaskPh:'e.g. Fire Door Replacement Work',
 dtNote:'Note: The list shows {p}% here, but the manual Progress slider is 0.',
 dtNoComment:'—',dtNoDesc:'—',
@@ -1031,7 +1033,7 @@ function odDays(row){ const d=odDeadline(row); if(!d) return null;
   return Math.floor((todayMid()-d)/86400000); }
 /* v10.16: a task at 100% (or Complete) is never overdue — no bell, no
    Attention Point, no Overdue KPI, not in the Overdue-only filter. */
-function odActive(row){ return (row.status||'').toLowerCase()!=='complete' && (Number(row.prog)||0)<100; }
+function odActive(row){ return (row.status||'').toLowerCase()!=='complete' && autoProg(row)<100; }
 function isOverdue(row){ const d=odDays(row); return odActive(row) && d!==null && d>0; }
 function isDueSoon(row){ const d=odDays(row); return odActive(row) && d!==null && d<=0 && d>=-7; }
 function odBadge(row){ const d=odDays(row);
@@ -1140,19 +1142,50 @@ const AV_PAL=['#7b68ee','#5b8def','#4caf50','#f59e0b','#b07fe8','#e8833a','#38a1
 function avColor(name){ let h=0; for(const c of String(name)) h=(h*31+c.charCodeAt(0))>>>0; return AV_PAL[h%AV_PAL.length]; }
 function initials(name){ const p=String(name||'').trim().split(/\s+/).filter(Boolean); if(!p.length) return '?'; return (p[0][0]+(p[1]?p[1][0]:'')).toUpperCase(); }
 function avatarHtml(name,sz){ sz=sz||24; return `<span class="avt" style="width:${sz}px;height:${sz}px;line-height:${sz}px;font-size:${Math.max(9,Math.round(sz*0.42))}px;background:${avColor(name)}" title="${esc(name)}">${esc(initials(name))}</span>`; }
-function progCell(row){ const p=row.prog||0;
+/* v10.91: AUTOMATIC progress — the owner overturned the 17 Nov "Progress
+   stays manual" decision. Progress now comes from workflow steps, not
+   the Sheet's Progress column: each of the 24 chain steps is worth
+   50/24, and step 24 (WORK START) being done adds the other 50 — so
+   12 steps, no Work Start = 25%; 23 steps, no Work Start = 48%; all
+   24 steps = 100%; only Work Start = 52%; 0 steps = 0%. The task's
+   Complete status adds NOTHING. Custom steps (stepno >= 25) and
+   retired ("Earlier") steps never count. Counts come from the public
+   WORKFLOW_LOG CSV (same gviz pattern as the Projects CSV), reduced
+   client-side to distinct dated chain steps per SL (loadWfCounts);
+   until that fetch succeeds once, the stored Sheet value (r.prog) is
+   the fallback so the page never breaks on a CSV failure. The manual
+   Progress inputs are gone from the Add / Edit forms and no prog key
+   is sent in add/update payloads anymore (the script only writes prog
+   when sent, so the Sheet column simply goes stale and harmless).
+   Also v10.91: the workflow table's Who column is removed everywhere
+   it rendered (on-screen table, detail print, workflow CSV) — Who is
+   still collected by the Add Step form and the edit row's Who input,
+   still stored in the Sheet, and still used by the mail's "Done by".
+   And "Latest Comment" is now labelled "Comments" (STR fComment /
+   dtComment, ALL_COLS). The Project List keeps all 14 columns in the
+   same order; its Progress cell allows wrapping so the bar + % fit. */
+let wfCountMap={}, wfCountsLoaded=false;
+function wfChainPosOf(name){ const i=WF_STEPS.findIndex(s=>wfNormName(s)===wfNormName(name)); return i>=0?i+1:0; }
+function wfCountFromRows(rows){ const seen={}; (rows||[]).forEach(w=>{ const nm=String(w.step||'').trim(); if(!nm) return; if(!String(w.date||'').trim()) return; const pos=wfChainPosOf(nm); if(pos>=1&&pos<=24) seen[pos]=1; }); return {n:Object.keys(seen).length, ws:!!seen[24]}; }
+function autoProg(r){
+  if(!wfCountsLoaded) return Number(r.prog)||0;
+  const c=wfCountMap[String(r.sl)]||{n:0,ws:false};
+  const done=Math.max(0,Math.min(24,c.n||0));
+  return Math.min(100,Math.max(0,Math.round(done*50/24)+(c.ws?50:0)));
+}
+function progCell(row){ const p=autoProg(row);
   return '<span class="pbar"><i style="width:'+Math.min(100,Math.max(0,p))+'%"></i></span> '+p+'%'; }
 function agg(){
   const q=(document.getElementById('qSearch')||{}).value.trim().toLowerCase();
   const rows = D.rows.filter(r => selU.has(r.unit) && selS.has(r.status) && selB.has(r.bst||'')
     && (!selOverdue || isOverdue(r))
-    && (selProg==='all' || (selProg==='100' ? (Number(r.prog)||0)===100 : (Number(r.prog)||0)<100))
+    && (selProg==='all' || (selProg==='100' ? autoProg(r)===100 : autoProg(r)<100))
     && (!q || r.name.toLowerCase().includes(q) || (r.unit||'').toLowerCase().includes(q)));
   let tc=0, tp=0, tpay=0, tod=0;
   const byUnit={}, byStatus={}, byStatusN={}, byUnitPay={};
-  rows.forEach(r=>{ tc+=r.cost||0; tp+=r.prog||0; tpay+=r.disb||0;
+  rows.forEach(r=>{ tc+=r.cost||0; tp+=autoProg(r); tpay+=r.disb||0;
     if(isOverdue(r)) tod++;
-    const u=byUnit[r.unit]=byUnit[r.unit]||{n:0,c:0,p:0,pay:0,od:0,comp:0,ip:0}; u.n++; u.c+=r.cost||0; u.p+=r.prog||0; u.pay+=r.disb||0;
+    const u=byUnit[r.unit]=byUnit[r.unit]||{n:0,c:0,p:0,pay:0,od:0,comp:0,ip:0}; u.n++; u.c+=r.cost||0; u.p+=autoProg(r); u.pay+=r.disb||0;
     if(isOverdue(r)) u.od++;
     if((r.status||'').toLowerCase()==='complete') u.comp++;
     if((r.status||'').toLowerCase()==='in progress') u.ip++;
@@ -1372,12 +1405,12 @@ function render(){
   const ins=[];
   if(odRows.length) ins.push({i:'⚠', h:Tf('insOverdueT',{n:odRows.length}), p:Tf('insOverdueB',{list:odRows.slice(0,4).map(r=>esc(r.unit)+' · '+esc(r.name.slice(0,42))).join('<br>'), more: odRows.length>4?Tf('insMore',{n:odRows.length-4}):''})});
   if(nodl.length) ins.push({i:'🗓️', h:Tf('insNoDeadlineT',{n:nodl.length}), p:T('insNoDeadlineB')});
-  if(top1) ins.push({i:'★', h:Tf('insLargestT',{name:esc(top1.name.slice(0,60))}), p:Tf('insLargestB',{unit:top1.unit, cost:fmtM(top1.cost||0), status:statusChip(top1.status), prog:top1.prog||0})});
+  if(top1) ins.push({i:'★', h:Tf('insLargestT',{name:esc(top1.name.slice(0,60))}), p:Tf('insLargestB',{unit:top1.unit, cost:fmtM(top1.cost||0), status:statusChip(top1.status), prog:autoProg(top1)})});
   setHTML('insights', ins.length? ins.map(x=>`<div class="insight"><div class="ii">${x.i}</div><div><h4>${x.h}</h4><p>${x.p}</p></div></div>`).join('') : '<p style="color:'+thc().nodata+';font-size:12px">'+T('insNothing')+'</p>');
   const top10=[...a.rows].sort((x,y)=>(y.cost||0)-(x.cost||0)).slice(0,10);
   setHTML('tblTop', top10.length?
     `<table><tr><th>${T('thUnit')}</th><th>${T('thTask')}</th><th>${T('thStatus')}</th><th class="num">${T('thCost')} (BDT)</th><th class="num">${T('thProgress')}</th><th class="num">${T('thPayment')} (BDT)</th></tr>`+
-    top10.map(r=>`<tr><td class="dt"><b>${r.unit}</b></td><td>${tname(r.name)}</td><td>${statusChip(r.status)}</td><td class="num">${fmtN(r.cost||0)}</td><td class="num">${r.prog||0}%</td><td class="num">${fmtN(r.disb||0)}</td></tr>`).join('')+`</table>`:nodata);
+    top10.map(r=>`<tr><td class="dt"><b>${r.unit}</b></td><td>${tname(r.name)}</td><td>${statusChip(r.status)}</td><td class="num">${fmtN(r.cost||0)}</td><td class="num">${autoProg(r)}%</td><td class="num">${fmtN(r.disb||0)}</td></tr>`).join('')+`</table>`:nodata);
   const sub=document.getElementById('tblListSub'); if(sub) sub.textContent=Tf('listS',{n:a.n});
   /* v2: one section per unit — the Unit filter shows/hides whole sections.
      A unit with no rows at all (DGL-2) still gets its own section. */
@@ -1420,10 +1453,14 @@ function render(){
   /* v10.90: Probable End Date column — raw Sheet Due Date (r.due), shown
      right after Start Date. Finish Date still shows Revised Finish Date
      falling back to Due Date (r.revised||r.due); this new cell never shows
-     the finish value. Same order in Download All CSV + Print All (ALL_COLS). */
+     the finish value. Same order in Download All CSV + Print All (ALL_COLS).
+     v10.91: Progress is automatic now (autoProg) — the cell shows the
+     computed value with its bar; column order unchanged, and the cell
+     allows wrapping so the bar + % fit. 'Comments' is the new label for
+     the Latest Comment column (STR fComment). */
   const listHead=`<tr><th>${T('thUnit')}</th><th>${T('thTask')}</th><th>${T('thStatus')}</th><th>${T('fPriority')}</th><th class="num">${T('thCost')} (BDT)</th><th>${T('fBst')}</th><th>${T('fMatst')}</th><th>${T('thStart')}</th><th>${T('thProbEnd')}</th><th>${T('thFinish')}</th><th>${T('thProgress')}</th><th class="num">${T('thPayment')} (BDT)</th><th>${T('fComment')}</th><th>${T('thLastWf')}</th></tr>`;
   const listRow=r=>{
-    return `<tr class="${isOverdue(r)?'odrow ':''}${selRows.has(String(r.sl))?'selrow ':''}rowclick" onclick="openDetail(${r.sl})" title="Click for details"><td class="dt"><b>${r.unit}</b></td><td>${tname(r.name)}</td><td>${statusChip(r.status)}</td><td class="dt">${esc(r.priority)||'—'}</td><td class="num">${fmtN(r.cost||0)}</td><td class="dt bstcell">${esc(r.bst)||'—'}</td><td>${r.matst?tnameW(r.matst,'sm'):'—'}</td><td class="dt">${fmtD(r.start)}</td><td class="dt">${fmtD(r.due)}</td><td class="dt">${fmtD(r.revised||r.due)}</td><td class="dt">${progCell(r)}</td><td class="num">${fmtN(r.disb||0)}</td><td>${r.comment?tnameW(r.comment,'sm'):'—'}</td><td class="lwcell">${lastWfCell(r)}</td></tr>`; };
+    return `<tr class="${isOverdue(r)?'odrow ':''}${selRows.has(String(r.sl))?'selrow ':''}rowclick" onclick="openDetail(${r.sl})" title="Click for details"><td class="dt"><b>${r.unit}</b></td><td>${tname(r.name)}</td><td>${statusChip(r.status)}</td><td class="dt">${esc(r.priority)||'—'}</td><td class="num">${fmtN(r.cost||0)}</td><td class="dt bstcell">${esc(r.bst)||'—'}</td><td>${r.matst?tnameW(r.matst,'sm'):'—'}</td><td class="dt">${fmtD(r.start)}</td><td class="dt">${fmtD(r.due)}</td><td class="dt">${fmtD(r.revised||r.due)}</td><td style="white-space:normal">${progCell(r)}</td><td class="num">${fmtN(r.disb||0)}</td><td>${r.comment?tnameW(r.comment,'sm'):'—'}</td><td class="lwcell">${lastWfCell(r)}</td></tr>`; };
   /* v3: Group by Unit (v2 sections) or Status (status sections). */
   let sections='';
   if(groupBy==='status'){
@@ -1568,6 +1605,11 @@ async function refreshLive(manual, silent, boot){
      two later loadLastWf(true) calls (getdata + CSV branches) are removed
      so the action is fetched once per refresh. */
   loadLastWf(true);
+  /* v10.91: workflow-step counts for automatic progress — same pattern
+     as loadLastWf (parallel, best-effort, re-renders when the map
+     lands); a failure leaves the previous map and autoProg keeps its
+     stored-prog fallback. */
+  loadWfCounts(true);
   /* v10: when logged in (script URL + token saved), the script's getdata is
      the live source — it returns ONLY the caller's unit's rows, with
      canonical units. Before login / without a script, the public CSV +
@@ -1703,7 +1745,7 @@ function dtViewHtml(r){
   `<div class="dtsec" id="dtStageSec"><h4>${T('dtStage')}</h4><div class="tl-note" style="margin:0 0 4px">${T('stStageSub')}</div><div id="dtStageBody">${stageBodyHtml(r)}</div></div>`+
   `<div class="dtsec" id="dtCmSec"><h4>${T('dtComments')}</h4><div id="dtCmBody">${cmBodyHtml(r)}</div></div>`+
   `<div class="dtsec" id="dtAtSec"><h4>${T('dtAttachments')}</h4><div id="dtAtBody">${atBodyHtml(r)}</div></div>`+
-  `<div class="dtsec"><h4>${T('dtProgress')}</h4><div style="font-size:13px"><span class="pbar" style="width:160px"><i style="width:${Math.min(100,Math.max(0,r.prog||0))}%"></i></span> <b>${r.prog||0}%</b>${r.prog_note?`<br><span style="font-size:11.5px;color:var(--muted)">${Tf('dtNote',{p:r.prog||0})}</span>`:''}</div></div>`+
+  `<div class="dtsec"><h4>${T('dtProgress')}</h4><div style="font-size:13px"><span class="pbar" style="width:160px"><i style="width:${Math.min(100,Math.max(0,autoProg(r)))}%"></i></span> <b>${autoProg(r)}%</b>${r.prog_note?`<br><span style="font-size:11.5px;color:var(--muted)">${Tf('dtNote',{p:autoProg(r)})}</span>`:''}</div></div>`+
   `<div class="dtsec"><h4>${T('dtComment')}</h4><div style="font-size:13px">${r.comment?esc(r.comment)+(r.comment_by?` <span style="color:var(--muted)">— ${esc(r.comment_by)}${r.comment_date?', '+fmtD(r.comment_date):''}</span>`:''):T('dtNoComment')}</div></div>`+
   `<div class="dtsec"><h4>${T('dtDesc')}</h4><div style="font-size:13px">${r.desc?esc(r.desc):T('dtNoDesc')}</div></div>`;
 }
@@ -1970,11 +2012,11 @@ async function loadLc(){
    step 22 and 23, shows the entry count ('—' while loading / on failure). */
 function lcRowHtml(r){
   const acts=(canEditUnit(r.unit)||isStepMode())?'<td></td>':'';
-  return `<tr class="lc-row" onclick="openLcPopup()" role="button" tabindex="0" title="${esc(T('lcTitle'))}" onkeydown="if(event.key==='Enter'){openLcPopup()}"><td class="wfstep-no">LC</td><td><b>LC</b> <span style="font-size:11px;color:var(--muted)">(${esc(T('lcHint'))})</span></td><td colspan="3" style="color:var(--muted)">${esc(lcCountText(r.sl))}</td><td colspan="2" style="text-align:right">›</td>${acts}</tr>`;
+  return `<tr class="lc-row" onclick="openLcPopup()" role="button" tabindex="0" title="${esc(T('lcTitle'))}" onkeydown="if(event.key==='Enter'){openLcPopup()}"><td class="wfstep-no">LC</td><td><b>LC</b> <span style="font-size:11px;color:var(--muted)">(${esc(T('lcHint'))})</span></td><td colspan="3" style="color:var(--muted)">${esc(lcCountText(r.sl))}</td><td colspan="1" style="text-align:right">›</td>${acts}</tr>`;
 }
 /* Count-only LC line for the workflow print sheet, after step 22. */
 function lcPrintRow(r){
-  return `<tr><td>LC</td><td>${esc(T('lcHint'))}</td><td colspan="4">${esc(lcCountText(r.sl))}</td><td>—</td></tr>`;
+  return `<tr><td>LC</td><td>${esc(T('lcHint'))}</td><td colspan="3">${esc(lcCountText(r.sl))}</td><td>—</td></tr>`;
 }
 function openLcPopup(){
   const r=rowBySl(dtRn); if(!r) return;
@@ -2577,15 +2619,18 @@ function wfTableHtml(r,which){
     const w=m.row, dated=w&&parseD(w.date||'');
     if(canRow(m)&&dtWfEdit===m.no){
       const nameCell=m.custom?`<input type="text" id="wfEName" class="efinput" style="min-width:140px" value="${esc(m.name)}">`:esc(m.name);
-      return `<tr class="wf-done"><td class="wfstep-no">${m.no}</td><td>${nameCell}</td><td><input type="text" id="wfEWho" class="efinput" style="min-width:110px" value="${esc(w.who||'')}"></td><td><input type="date" id="wfERecv" class="efinput" style="max-width:150px" value="${toISODate(wfReceivedRaw(model,idx))}" oninput="wfEditDaysLive()"></td><td id="wfEDays">${wfDaysBetween(wfReceivedRaw(model,idx), w.date||'')}</td><td><input type="date" id="wfEDate" class="efinput" style="max-width:150px" value="${toISODate(w.date||'')}" oninput="wfEditDaysLive()"></td><td><input type="text" id="wfERef" class="efinput" style="min-width:110px" value="${esc(w.ref||'')}"></td><td style="white-space:nowrap"><button class="entrybtn" onclick="wfSaveEdit(${m.no})">${T('stSave')}</button> <button class="entrybtn off" onclick="wfCancelEdit()">${T('cfCancel')}</button></td></tr>`;
+      return `<tr class="wf-done"><td class="wfstep-no">${m.no}</td><td>${nameCell}<br><input type="text" id="wfEWho" class="efinput" style="min-width:110px;margin-top:4px" placeholder="${T('wfWhoPh')}" value="${esc(w.who||'')}"></td><td><input type="date" id="wfERecv" class="efinput" style="max-width:150px" value="${toISODate(wfReceivedRaw(model,idx))}" oninput="wfEditDaysLive()"></td><td id="wfEDays">${wfDaysBetween(wfReceivedRaw(model,idx), w.date||'')}</td><td><input type="date" id="wfEDate" class="efinput" style="max-width:150px" value="${toISODate(w.date||'')}" oninput="wfEditDaysLive()"></td><td><input type="text" id="wfERef" class="efinput" style="min-width:110px" value="${esc(w.ref||'')}"></td><td style="white-space:nowrap"><button class="entrybtn" onclick="wfSaveEdit(${m.no})">${T('stSave')}</button> <button class="entrybtn off" onclick="wfCancelEdit()">${T('cfCancel')}</button></td></tr>`;
     }
     const acts=canRow(m)&&w?`<button class="subedit" title="${T('wfEdit')}" onclick="wfEdit(${m.no})">✏️</button><button class="subdel" title="${T('wfDel')}" onclick="wfDel(${m.no})">✕</button>`:'';
-    return `<tr class="${dated?'wf-done':'wf-pending'}"><td class="wfstep-no">${m.no}</td><td>${esc(m.name)}${m.legacy?` <span style="font-size:11px;color:var(--muted)">(${T('wfLegacy')})</span>`:m.custom?` <span style="font-size:11px;color:var(--muted)">(${T('wfCustom').replace('…','')})</span>`:''}${w&&w.local?` <span style="font-size:11px;color:var(--muted)">(${T('wfPending')})</span>`:''}</td><td>${w&&w.who?esc(w.who):'—'}</td><td>${wfReceivedText(model,idx)}</td><td>${wfDaysText(model,idx)}</td><td>${dated?fmtD(w.date):'—'}</td><td>${w&&w.ref?esc(w.ref):'—'}</td>${(canE||isStepMode())?`<td style="white-space:nowrap">${acts}</td>`:''}</tr>`;
+    return `<tr class="${dated?'wf-done':'wf-pending'}"><td class="wfstep-no">${m.no}</td><td>${esc(m.name)}${m.legacy?` <span style="font-size:11px;color:var(--muted)">(${T('wfLegacy')})</span>`:m.custom?` <span style="font-size:11px;color:var(--muted)">(${T('wfCustom').replace('…','')})</span>`:''}${w&&w.local?` <span style="font-size:11px;color:var(--muted)">(${T('wfPending')})</span>`:''}</td><td>${wfReceivedText(model,idx)}</td><td>${wfDaysText(model,idx)}</td><td>${dated?fmtD(w.date):'—'}</td><td>${w&&w.ref?esc(w.ref):'—'}</td>${(canE||isStepMode())?`<td style="white-space:nowrap">${acts}</td>`:''}</tr>`;
   });
   /* v10.70: LC row — clickable, between step 22 and 23 in section B only.
      It is NOT a chain step (no number, no dates, no workflow behavior). */
   if(which===1){ const i22=rows.findIndex(m=>m.no===22); if(i22>=0) parts.splice(i22+1,0,lcRowHtml(r)); }
-  return `<div class="wfscroll"><table class="wftable"><tr><th>#</th><th>${T('wfStep')}</th><th>${T('wfWho')}</th><th>${T('wfReceived')}</th><th>${T('wfDays')}</th><th>${T('wfDate')}</th><th>${T('wfRef')}</th>${(canE||isStepMode())?'<th></th>':''}</tr>`+parts.join('')+`</table></div>`;
+  /* v10.91: the Who column is gone from this table (display only) — the
+     edit row still carries a Who input under the step name, and the Add
+     Step form still has its Who input; Who stays stored in the Sheet. */
+  return `<div class="wfscroll"><table class="wftable"><tr><th>#</th><th>${T('wfStep')}</th><th>${T('wfReceived')}</th><th>${T('wfDays')}</th><th>${T('wfDate')}</th><th>${T('wfRef')}</th>${(canE||isStepMode())?'<th></th>':''}</tr>`+parts.join('')+`</table></div>`;
 }
 /* v10.34: the Add Step form is ONE shared form below all three blocks
    (it is not duplicated per section). It is re-rendered by wfRefresh()
@@ -2779,6 +2824,38 @@ async function loadLastWf(quiet){
   }catch(e){ lastWfMap={}; }
   render();
 }
+/* v10.91: workflow-step counts for automatic progress — fetches the
+   public WORKFLOW_LOG CSV (same gviz pattern as the Projects CSV) and
+   reduces it to distinct dated chain steps per SL. Columns are resolved
+   by header name (SL / Step Name / Date) with positional fallback
+   (0 / 4 / 7). A row counts only when its step name matches one of the
+   24 chain steps (wfChainPosOf — name-based, never stepno) AND it has
+   a Delivery Date; custom and retired steps never count. Runs in
+   parallel with loadLastWf on every refresh (guest included — the CSV
+   is public); a failure leaves the previous map in place and autoProg
+   keeps falling back to the stored Sheet value. */
+async function loadWfCounts(quiet){
+  try{
+    const res=await fetch(WF_LOG_CSV_URL+'&cb='+Date.now());
+    if(!res.ok) throw new Error('wfcsv '+res.status);
+    const raw=parseCSV(await res.text());
+    if(!raw.length) throw new Error('wfcsv empty');
+    const h=raw[0].map(x=>normH(x));
+    const cSl=h.indexOf('SL')>=0?h.indexOf('SL'):0;
+    const cStep=h.indexOf('STEPNAME')>=0?h.indexOf('STEPNAME'):4;
+    const cDate=h.indexOf('DATE')>=0?h.indexOf('DATE'):7;
+    const sets={};
+    for(let i=1;i<raw.length;i++){ const row=raw[i]; if(!row||!row.length) continue;
+      const sl=String(row[cSl]||'').trim(); if(!sl) continue;
+      const nm=String(row[cStep]||'').trim(); if(!nm) continue;
+      if(!String(row[cDate]||'').trim()) continue;
+      const pos=wfChainPosOf(nm); if(pos<1||pos>24) continue;
+      (sets[sl]=sets[sl]||{})[pos]=1; }
+    const m={}; Object.keys(sets).forEach(sl=>{ m[sl]={n:Object.keys(sets[sl]).length, ws:!!sets[sl][24]}; });
+    wfCountMap=m; wfCountsLoaded=true;
+  }catch(e){ /* keep previous map; autoProg falls back to stored prog */ }
+  render();
+}
 function lastWfCell(r){
   /* v10.44: a Complete task shows just "Complete" — no step, who, days or
      next step, even when it has no workflow rows at all. */
@@ -2807,6 +2884,9 @@ async function loadWorkflow(quiet){
     const j=await res.json();
     const arr=(j&&(Array.isArray(j.rows)?j.rows:Array.isArray(j.workflow)?j.workflow:Array.isArray(j.steps)?j.steps:[]));
     dtWf=arr.filter(w=>String(w.sl)===String(r.sl));
+    /* v10.91: keep this task's step count current from its loaded rows
+       (server rows only — unsaved local previews do not count yet). */
+    wfCountMap[String(r.sl)]=wfCountFromRows(dtWf);
   }catch(e){ dtWf=[]; }
   dtWfState='idle'; wfRefresh();
 }
@@ -3050,12 +3130,12 @@ function wfCsvText(r){
   const L=[];
   L.push(['Task',r.name].map(wfCsvCell).join(','));
   L.push(['Unit',r.unit,'SL',r.sl,'Status',r.status].map(wfCsvCell).join(','));
-  L.push(['Tentative Cost (BDT)',r.cost||0,'Payment (BDT)',r.disb||0,'Progress', (r.prog||0)+'%','Budget Status',r.bst||'','Materials Status',r.matst||''].map(wfCsvCell).join(','));
+  L.push(['Tentative Cost (BDT)',r.cost||0,'Payment (BDT)',r.disb||0,'Progress', autoProg(r)+'%','Budget Status',r.bst||'','Materials Status',r.matst||''].map(wfCsvCell).join(','));
   L.push(['Workflow', wfDoneCount(model)+' / '+WF_STEPS.length+(customs?` ${Tf('wfCustomCount',{n:fmtN(customs)})}`:'')+(legacy?` ${Tf('wfLegacyCount',{n:fmtN(legacy)})}`:'')].map(wfCsvCell).join(','));
   L.push('');
-  L.push(['Step No','Step','Who','Received Date','Number of Days','Delivery Date','Ref / Remark'].map(wfCsvCell).join(','));
+  L.push(['Step No','Step','Received Date','Number of Days','Delivery Date','Ref / Remark'].map(wfCsvCell).join(','));
   model.forEach((m,idx)=>{ const w=m.row;
-    L.push([m.no,m.name,w&&w.who?w.who:'',wfReceivedRaw(model,idx),wfDaysText(model,idx)==='—'?'':wfDaysText(model,idx),w&&parseD(w.date||'')?w.date:'',w&&w.ref?w.ref:''].map(wfCsvCell).join(',')); });
+    L.push([m.no,m.name,wfReceivedRaw(model,idx),wfDaysText(model,idx)==='—'?'':wfDaysText(model,idx),w&&parseD(w.date||'')?w.date:'',w&&w.ref?w.ref:''].map(wfCsvCell).join(',')); });
   return L.join('\r\n');
 }
 function wfExportCsv(){
@@ -3081,7 +3161,7 @@ function allVisibleRows(){
 /* v10.90: 'Probable End Date' label (was 'Due Date') — same column the
    Project List now shows after Start Date; values are the raw Sheet Due
    Date (r.due), Finish Date the raw Revised Finish Date (r.revised). */
-const ALL_COLS=['SL','Unit','Task','Status','Budget Status','Materials Status','Start Date','Probable End Date','Finish Date','Progress','Tentative Cost (BDT)','Payment (BDT)','Latest Comment'];
+const ALL_COLS=['SL','Unit','Task','Status','Budget Status','Materials Status','Start Date','Probable End Date','Finish Date','Progress','Tentative Cost (BDT)','Payment (BDT)','Comments'];
 function allCsvText(){
   const L=[];
   let curUnit=null;
@@ -3090,7 +3170,7 @@ function allCsvText(){
       L.push(['UNIT: '+curUnit].concat(Array(ALL_COLS.length-1).fill('')).map(wfCsvCell).join(','));
       L.push(ALL_COLS.map(wfCsvCell).join(','));
     }
-    L.push([r.sl,r.unit,r.name,r.status,r.bst||'',r.matst||'',r.start||'',r.due||'',r.revised||'',(r.prog||0)+'%',r.cost||0,r.disb||0,r.comment||''].map(wfCsvCell).join(','));
+    L.push([r.sl,r.unit,r.name,r.status,r.bst||'',r.matst||'',r.start||'',r.due||'',r.revised||'',autoProg(r)+'%',r.cost||0,r.disb||0,r.comment||''].map(wfCsvCell).join(','));
   });
   return L.join('\r\n');
 }
@@ -3109,7 +3189,7 @@ function printAllHtml(){
   const flush=()=>{
     if(!rows.length) return;
     h+=`<div class="unitsec allprint-sec"><h3>${esc(Tf('allPrintUnit',{u:curUnit,n:fmtN(rows.length)}))}</h3><table class="allprint"><tr>${ALL_COLS.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>`+
-      rows.map(r=>`<tr><td>${esc(r.sl)}</td><td>${esc(r.unit)}</td><td>${esc(r.name)}</td><td>${esc(r.status)}</td><td>${esc(r.bst)||'—'}</td><td>${esc(r.matst)||'—'}</td><td>${fmtD(r.start)}</td><td>${fmtD(r.due)}</td><td>${fmtD(r.revised)}</td><td>${r.prog||0}%</td><td>${fmtN(r.cost||0)}</td><td>${fmtN(r.disb||0)}</td><td>${esc(r.comment)||'—'}</td></tr>`).join('')+`</table></div>`;
+      rows.map(r=>`<tr><td>${esc(r.sl)}</td><td>${esc(r.unit)}</td><td>${esc(r.name)}</td><td>${esc(r.status)}</td><td>${esc(r.bst)||'—'}</td><td>${esc(r.matst)||'—'}</td><td>${fmtD(r.start)}</td><td>${fmtD(r.due)}</td><td>${fmtD(r.revised)}</td><td>${autoProg(r)}%</td><td>${fmtN(r.cost||0)}</td><td>${fmtN(r.disb||0)}</td><td>${esc(r.comment)||'—'}</td></tr>`).join('')+`</table></div>`;
     rows=[];
   };
   allVisibleRows().forEach(r=>{ if(r.unit!==curUnit){ flush(); curUnit=r.unit; } rows.push(r); });
@@ -3153,17 +3233,17 @@ function wfPrintSheetHtml(r,sec){
     /* Days still count against the FULL model, so a section print keeps
        the same day counts as the whole print. */
     const fullIdx=model.indexOf(m);
-    return `<tr><td>${m.no}</td><td>${esc(m.name)}</td><td>${w&&w.who?esc(w.who):'—'}</td><td>${esc(wfReceivedText(model,fullIdx))}</td><td>${esc(wfDaysText(model,fullIdx))}</td><td>${dated?fmtD(w.date):'—'}</td><td>${esc(st)}</td></tr>`+(m.no===22?lcPrintRow(r):''); }).join('');
+    return `<tr><td>${m.no}</td><td>${esc(m.name)}</td><td>${esc(wfReceivedText(model,fullIdx))}</td><td>${esc(wfDaysText(model,fullIdx))}</td><td>${dated?fmtD(w.date):'—'}</td><td>${esc(st)}</td></tr>`+(m.no===22?lcPrintRow(r):''); }).join('');
   const secRow=whole
     ? ''
-    : `<tr class="prsec"><td colspan="7">${esc(WF_SECTIONS[sec].name)}</td></tr>`;
+    : `<tr class="prsec"><td colspan="6">${esc(WF_SECTIONS[sec].name)}</td></tr>`;
   const wholeRows=model.map((m,idx)=>{ const w=m.row, dated=w&&parseD(w.date||'');
     const st=dated?T('prDone'):(idx===firstPending?T('prInProg'):T('wfPending'));
-    const sec2=(!m.custom&&(m.no===1||m.no===WF_SEC2_START))?`<tr class="prsec"><td colspan="7">${esc(m.no===1?WF_SECTIONS[0].name:WF_SECTIONS[1].name)}</td></tr>`:'';
-    return sec2+`<tr><td>${m.no}</td><td>${esc(m.name)}</td><td>${w&&w.who?esc(w.who):'—'}</td><td>${esc(wfReceivedText(model,idx))}</td><td>${esc(wfDaysText(model,idx))}</td><td>${dated?fmtD(w.date):'—'}</td><td>${esc(st)}</td></tr>`+(m.no===22?lcPrintRow(r):''); }).join('');
+    const sec2=(!m.custom&&(m.no===1||m.no===WF_SEC2_START))?`<tr class="prsec"><td colspan="6">${esc(m.no===1?WF_SECTIONS[0].name:WF_SECTIONS[1].name)}</td></tr>`:'';
+    return sec2+`<tr><td>${m.no}</td><td>${esc(m.name)}</td><td>${esc(wfReceivedText(model,idx))}</td><td>${esc(wfDaysText(model,idx))}</td><td>${dated?fmtD(w.date):'—'}</td><td>${esc(st)}</td></tr>`+(m.no===22?lcPrintRow(r):''); }).join('');
   return `<div class="co">Dekko Group · Task &amp; Budget Approval Sheet</div><h2>${esc(r.name)}</h2>`+
   `<div class="kv2">${fields.map(f=>`<div><span>${esc(f[0])}</span><b>${f[1]}</b></div>`).join('')}</div>`+
-  `<table><tr><th>Step</th><th>${esc(T('prStage'))}</th><th>By</th><th>${esc(T('wfReceived'))}</th><th>${esc(T('wfDays'))}</th><th>${esc(T('wfDate'))}</th><th>${esc(T('thStatus'))}</th></tr>`+
+  `<table><tr><th>Step</th><th>${esc(T('prStage'))}</th><th>${esc(T('wfReceived'))}</th><th>${esc(T('wfDays'))}</th><th>${esc(T('wfDate'))}</th><th>${esc(T('thStatus'))}</th></tr>`+
   (whole?wholeRows:secRow+rowsHtml)+`</table>`+
   atPrintHtml()+
   `<p class="pr-foot">${esc(Tf('prFooter',{d:fmtD(toISODate(todayMid()))}))}</p>`;
@@ -3195,7 +3275,6 @@ function dtEditForm(r){
     <div><label>${T('fDue')}</label><input type="date" id="deDue" class="efinput" value="${toISODate(r.due)}"></div>
     <div><label>${T('fRevised')}</label><input type="date" id="deRevised" class="efinput" value="${toISODate(r.revised)}"></div>
     <div><label>${T('fFinishWork')}</label><input type="date" id="deFinishWork" class="efinput" value="${toISODate(r.finishwork)}"></div>
-    <div><label>${T('fProgress')}</label><input type="number" step="any" min="0" max="100" id="deProg" class="efinput" value="${r.prog||0}"></div>
     <div><label>${T('fCost')}</label><input type="number" step="any" id="deCost" class="efinput" value="${r.cost||0}"></div>
     <div><label>${T('fPayment')}</label><input type="number" step="any" id="dePayment" class="efinput" value="${r.disb||0}"></div>
     <div><label>${T('fSubtasks')}</label><input type="number" step="1" min="0" id="deSubtasks" class="efinput" value="${r.subtasks||0}"></div>
@@ -3224,7 +3303,6 @@ async function dtSaveEdit(){
     due:document.getElementById('deDue').value,
     revised:document.getElementById('deRevised').value,
     finishwork:document.getElementById('deFinishWork').value,
-    prog:Number(document.getElementById('deProg').value)||0,
     cost:Number(document.getElementById('deCost').value)||0,
     disb:Number(document.getElementById('dePayment').value)||0,
     subtasks:Number(document.getElementById('deSubtasks').value)||0,
@@ -3234,7 +3312,7 @@ async function dtSaveEdit(){
   const q=new URLSearchParams({token, action:'update', sl:String(r.sl), unit:r.unit, name:r.name,
     status:vals.status, assignee:vals.assignee, priority:vals.priority, bst:vals.bst, matst:vals.matst,
     start:vals.start, due:vals.due, revised:vals.revised, finishwork:vals.finishwork,
-    prog:String(vals.prog), cost:String(vals.cost), payment:String(vals.disb),
+    cost:String(vals.cost), payment:String(vals.disb),
     subtasks:String(vals.subtasks), comment:vals.comment, desc:vals.desc, task_id:vals.task_id});
   /* v10.38: optimistic — apply at once and close the form; the server
      write runs in the background. On failure the row is restored and the
@@ -3253,7 +3331,7 @@ async function dtSaveEdit(){
       const set=(id,v)=>{ const el=document.getElementById(id); if(el) el.value=v; };
       set('deStatus',vals.status); set('deAssignee',vals.assignee); set('dePriority',vals.priority);
       set('deBst',vals.bst); set('deMatst',vals.matst); set('deStart',vals.start); set('deDue',vals.due);
-      set('deRevised',vals.revised); set('deFinishWork',vals.finishwork); set('deProg',String(vals.prog));
+      set('deRevised',vals.revised); set('deFinishWork',vals.finishwork);
       set('deCost',String(vals.cost)); set('dePayment',String(vals.disb));
       set('deSubtasks',String(vals.subtasks)); set('deComment',vals.comment); set('deDesc',vals.desc); set('deTaskId',vals.task_id);
       const mm=document.getElementById('dtMsg'); if(mm){ mm.textContent=Tf('msgSaveFail',{e:e.message}); mm.className='fsmsg err'; }
@@ -3363,7 +3441,6 @@ async function fsAddSave(){
     due:document.getElementById('faDue').value,
     revised:document.getElementById('faRevised').value,
     finishwork:document.getElementById('faFinishWork').value,
-    prog:Number(document.getElementById('faProg').value)||0,
     cost:Number(document.getElementById('faCost').value)||0,
     payment:Number(document.getElementById('faPayment').value)||0,
     subtasks:Number(document.getElementById('faSubtasks').value)||0,
@@ -3373,7 +3450,7 @@ async function fsAddSave(){
   const q=new URLSearchParams({token, action:'add', unit, name,
     status:vals.status, assignee:vals.assignee, priority:vals.priority, bst:vals.bst, matst:vals.matst,
     start:vals.start, due:vals.due, revised:vals.revised, finishwork:vals.finishwork,
-    prog:String(vals.prog), cost:String(vals.cost), payment:String(vals.payment),
+    cost:String(vals.cost), payment:String(vals.payment),
     subtasks:String(vals.subtasks), comment:vals.comment, desc:vals.desc, task_id:vals.task_id});
   /* v10.38: optimistic — the new project appears at once (local SL =
      max SL + 1, as the server computes it), the form clears and the list
@@ -3382,11 +3459,11 @@ async function fsAddSave(){
   const nextSl=String(Math.max(0,...D.rows.map(r=>parseInt(r.sl,10)||0))+1);
   const local={sl:nextSl,unit,name,status:vals.status,assignee:vals.assignee,priority:vals.priority,
     bst:vals.bst,matst:vals.matst,start:vals.start,due:vals.due,revised:vals.revised,finishwork:vals.finishwork,
-    prog:vals.prog,cost:vals.cost,disb:vals.payment,payment:vals.payment,subtasks:vals.subtasks,
+    prog:0,cost:vals.cost,disb:vals.payment,payment:vals.payment,subtasks:vals.subtasks,
     comment:vals.comment,comment_by:'',comment_date:'',desc:vals.desc,task_id:vals.task_id,prog_note:''};
   D.rows.push(local);
   __trackPending(nextSl,Object.assign({},vals,{disb:vals.payment}));
-  ['faName','faAssignee','faBst','faMatst','faStart','faDue','faRevised','faFinishWork','faProg','faCost','faPayment','faSubtasks','faComment','faDesc','faTaskId'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
+  ['faName','faAssignee','faBst','faMatst','faStart','faDue','faRevised','faFinishWork','faCost','faPayment','faSubtasks','faComment','faDesc','faTaskId'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
   fsStatus='all'; setFsTab('list');
   render();
   toast(T('toastSaved'),'ok');
@@ -3398,7 +3475,7 @@ async function fsAddSave(){
       set('faUnit',unit); set('faName',name); set('faAssignee',vals.assignee);
       set('faPriority',vals.priority); set('faBst',vals.bst); set('faMatst',vals.matst);
       set('faStart',vals.start); set('faDue',vals.due); set('faRevised',vals.revised); set('faFinishWork',vals.finishwork);
-      set('faProg',String(vals.prog)); set('faCost',String(vals.cost));
+      set('faCost',String(vals.cost));
       set('faPayment',String(vals.payment)); set('faSubtasks',String(vals.subtasks)); set('faComment',vals.comment);
       set('faDesc',vals.desc); set('faTaskId',vals.task_id);
       fsSay(Tf('msgSaveFail',{e:e.message}),'err'); bgFailToast(e); });
@@ -3537,13 +3614,13 @@ function renderFsTable(){
         return `<tr id="fsEditRow"><td></td><td>${esc(r.sl)}</td><td class="dt"><b>${r.unit}</b></td><td>${tname(r.name)}</td>`+
         `<td><select id="fsSt" class="efinput" style="min-width:120px">${manualStatusOptions(r.status)}</select></td>`+
         `<td><input type="date" id="feStart" class="efinput" value="${toISODate(r.start)}"></td><td><input type="date" id="feDue" class="efinput" value="${toISODate(r.due)}" title="Due Date"><input type="date" id="feRevised" class="efinput" value="${toISODate(r.revised)}" title="Revised Finish Date" style="margin-top:4px"></td><td>${daysCell(r)}</td>`+
-        `<td><input type="number" step="any" min="0" max="100" id="fsPr" class="efinput" value="${r.prog||0}" style="width:80px"> %</td>`+
+        `<td class="dt">${autoProg(r)}%</td>`+
         `<td><input type="number" step="any" id="fsCo" class="efinput" value="${r.cost||0}" style="min-width:110px"></td>`+
         `<td><input type="number" step="any" id="fsDi" class="efinput" value="${r.disb||0}" style="min-width:110px"></td>`+
         `<td><input id="fsRe" class="efinput" value="${esc(r.comment)}" style="min-width:150px"></td>`+
         `<td style="white-space:nowrap"><button class="fsbtn pri" onclick="fsSaveEdit(${r.sl})">${T('saveBtn').replace('💾 ','')}</button> <button class="fsbtn" onclick="fsCancelEdit()">${T('dtClose').replace('✖ ','')}</button></td></tr>`;
       }
-      return `<tr class="rowclick${selRows.has(String(r.sl))?' selrow':''}" onclick="closeStatusPopup();openDetail(${r.sl})" title="Click for details"><td onclick="event.stopPropagation()"><input type="checkbox" class="rowcb" ${selRows.has(String(r.sl))?'checked':''} onchange="toggleSel(${r.sl},this.checked)"></td><td>${esc(r.sl)}</td><td class="dt"><b>${r.unit}</b></td><td>${tname(r.name)}</td><td>${statusChip(r.status)}</td><td class="dt">${fmtD(r.start)}</td><td class="dt">${odDeadline(r)?fmtD(r.revised||r.due):'—'}</td><td>${daysCell(r)}</td><td class="dt">${progCell(r)}</td><td class="num">${fmtN(r.cost||0)}</td><td class="num">${fmtN(r.disb||0)}</td><td>${r.comment?tnameW(r.comment,'sm'):''}</td><td>${(canEditUnit(r.unit)||canProjectEdit3())?'<button class="fsbtn" onclick="event.stopPropagation();fsEdit('+r.sl+')">'+T('thEdit')+'</button>':''}</td></tr>`;
+      return `<tr class="rowclick${selRows.has(String(r.sl))?' selrow':''}" onclick="closeStatusPopup();openDetail(${r.sl})" title="Click for details"><td onclick="event.stopPropagation()"><input type="checkbox" class="rowcb" ${selRows.has(String(r.sl))?'checked':''} onchange="toggleSel(${r.sl},this.checked)"></td><td>${esc(r.sl)}</td><td class="dt"><b>${r.unit}</b></td><td>${tname(r.name)}</td><td>${statusChip(r.status)}</td><td class="dt">${fmtD(r.start)}</td><td class="dt">${odDeadline(r)?fmtD(r.revised||r.due):'—'}</td><td>${daysCell(r)}</td><td style="white-space:normal">${progCell(r)}</td><td class="num">${fmtN(r.cost||0)}</td><td class="num">${fmtN(r.disb||0)}</td><td>${r.comment?tnameW(r.comment,'sm'):''}</td><td>${(canEditUnit(r.unit)||canProjectEdit3())?'<button class="fsbtn" onclick="event.stopPropagation();fsEdit('+r.sl+')">'+T('thEdit')+'</button>':''}</td></tr>`;
     }).join('')+`</table>`
     : '<p style="color:'+thc().nodata+';font-size:13px">'+T('fsNoProjects')+'</p>';
   setHTML('fsTable', tbl);
@@ -3566,13 +3643,12 @@ async function fsSaveEdit(sl){
     start:document.getElementById('feStart').value,
     due:document.getElementById('feDue').value,
     revised:document.getElementById('feRevised').value,
-    prog:Number(document.getElementById('fsPr').value)||0,
     cost:Number(document.getElementById('fsCo').value)||0,
     disb:Number(document.getElementById('fsDi').value)||0,
     comment:document.getElementById('fsRe').value.trim()};
   const q=new URLSearchParams({token, action:'update', sl:String(sl), unit:row.unit, name:row.name,
     status:vals.status, start:vals.start, due:vals.due, revised:vals.revised,
-    prog:String(vals.prog), cost:String(vals.cost), payment:String(vals.disb),
+    cost:String(vals.cost), payment:String(vals.disb),
     comment:vals.comment});
   /* v10.38: optimistic — same pattern as dtSaveEdit: apply at once,
      close the inline edit, background write, rollback + reopen on failure. */
@@ -3587,7 +3663,7 @@ async function fsSaveEdit(sl){
     (e)=>{ const live=rowBySl(sl)||row; Object.assign(live,prev); __untrackPending(String(sl)); fsEditSl=sl; renderFsTable();
       const set=(id,v)=>{ const el=document.getElementById(id); if(el) el.value=v; };
       set('fsSt',vals.status); set('feStart',vals.start); set('feDue',vals.due); set('feRevised',vals.revised);
-      set('fsPr',String(vals.prog)); set('fsCo',String(vals.cost));
+      set('fsCo',String(vals.cost));
       set('fsDi',String(vals.disb)); set('fsRe',vals.comment);
       fsSay(Tf('msgSaveFail',{e:e.message}),'err'); bgFailToast(e); });
 }
@@ -3625,7 +3701,7 @@ function renderListGrid(a){
       <div class="pc-top"><span class="chip n">${esc(r.unit)}</span>${statusChip(r.status)}<input type="checkbox" class="rowcb" ${selRows.has(String(r.sl))?'checked':''} onclick="event.stopPropagation()" onchange="toggleSel(${r.sl},this.checked)"></div>
       <h4>${tname(r.name)}</h4>
       <div class="pc-meta">${T('thDeadline')}: ${dl?fmtD(r.revised||r.due):'—'}${odBadge(r)?' '+odBadge(r):''}</div>
-      <div class="pc-prog"><span class="pbar"><i style="width:${Math.min(100,Math.max(0,r.prog||0))}%"></i></span><span>${r.prog||0}%</span></div>
+      <div class="pc-prog"><span class="pbar"><i style="width:${Math.min(100,Math.max(0,autoProg(r)))}%"></i></span><span>${autoProg(r)}%</span></div>
       <div class="pc-foot"><span>${T('thCost')}: <b>${fmtM(r.cost||0)}</b></span></div>
     </div>`; }).join('') : `<p class="usec-empty">📭 ${T('nodata')}</p>`;
 }
@@ -3689,8 +3765,8 @@ function renderBoard(){
         return `<div class="bdcard bdcard-c" draggable="${isGuest()?'false':'true'}" ondragstart="bdDragStart(event,${r.sl})" onclick="bdCardClick(event,${r.sl})" style="background:${statusColor(r.status)}">
           <span class="bdtag">#${esc(r.unit)}</span>
           <h5>${tname(r.name)}</h5>
-          <div class="meta">Completed: ${r.prog||0}%</div>
-          <span class="pbar"><i style="width:${Math.min(100,Math.max(0,r.prog||0))}%"></i></span>
+          <div class="meta">Completed: ${autoProg(r)}%</div>
+          <span class="pbar"><i style="width:${Math.min(100,Math.max(0,autoProg(r)))}%"></i></span>
           <div class="bdfoot"><span>📅 ${dstr}</span><span>${(r.subtasks?('☑ '+r.subtasks):'')}${isOverdue(r)?' · '+Tf('badgeOverdue',{d:odDays(r)}):''}</span></div>
         </div>`; }).join('') || `<p style="color:${thc().nodata};font-size:12px">${T('fsNoProjects')}</p>`)+
     `</div>`;
@@ -3731,7 +3807,7 @@ async function moveTask(sl, newStatus){
   if(!url||!tok){ boardSay(T('msgNoScript'),'err'); toast(T('msgNoScript'),'err'); window.__lastMoveUrl=null; render(); return false; }
   const q=new URLSearchParams({token:tok, action:'update', sl:String(r.sl), unit:r.unit, name:r.name,
     status:newStatus, assignee:r.assignee||'', start:toISODate(r.start), due:toISODate(r.due),
-    revised:toISODate(r.revised), prog:String(r.prog||0),
+    revised:toISODate(r.revised),
     cost:String(r.cost||0), payment:String(r.disb||0), comment:r.comment||''});
   const full=url+'?'+q.toString()+'&cb='+Date.now();
   window.__lastMoveUrl=full; window.__lastMoveStatus=newStatus;
