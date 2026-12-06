@@ -1162,8 +1162,9 @@ function avatarHtml(name,sz){ sz=sz||24; return `<span class="avt" style="width:
    still collected by the Add Step form and the edit row's Who input,
    still stored in the Sheet, and still used by the mail's "Done by".
    And "Latest Comment" is now labelled "Comments" (STR fComment /
-   dtComment, ALL_COLS). The Project List keeps all 14 columns in the
-   same order; its Progress cell allows wrapping so the bar + % fit. */
+   dtComment, ALL_COLS). The Project List's Progress cell allows
+   wrapping so the bar + % fit (v10.92: 11 columns now — Priority,
+   Probable End Date and Last Workflow removed). */
 let wfCountMap={}, wfCountsLoaded=false;
 function wfChainPosOf(name){ const i=WF_STEPS.findIndex(s=>wfNormName(s)===wfNormName(name)); return i>=0?i+1:0; }
 function wfCountFromRows(rows){ const seen={}; (rows||[]).forEach(w=>{ const nm=String(w.step||'').trim(); if(!nm) return; if(!String(w.date||'').trim()) return; const pos=wfChainPosOf(nm); if(pos>=1&&pos<=24) seen[pos]=1; }); return {n:Object.keys(seen).length, ws:!!seen[24]}; }
@@ -1457,10 +1458,19 @@ function render(){
      v10.91: Progress is automatic now (autoProg) — the cell shows the
      computed value with its bar; column order unchanged, and the cell
      allows wrapping so the bar + % fit. 'Comments' is the new label for
-     the Latest Comment column (STR fComment). */
-  const listHead=`<tr><th>${T('thUnit')}</th><th>${T('thTask')}</th><th>${T('thStatus')}</th><th>${T('fPriority')}</th><th class="num">${T('thCost')} (BDT)</th><th>${T('fBst')}</th><th>${T('fMatst')}</th><th>${T('thStart')}</th><th>${T('thProbEnd')}</th><th>${T('thFinish')}</th><th>${T('thProgress')}</th><th class="num">${T('thPayment')} (BDT)</th><th>${T('fComment')}</th><th>${T('thLastWf')}</th></tr>`;
+     the Latest Comment column (STR fComment).
+     v10.92: Priority, Probable End Date and Last Workflow are gone from
+     the Project List (header + every data row) — 11 columns now, in the
+     order Unit | Task | Status | Tentative Cost (BDT) | Budget Status |
+     Materials Status | Start Date | Finish Date | Progress | Payment
+     (BDT) | Comments. The data fields stay in the loaders; the detail
+     page, forms, grid/board/Overview/Calendar and the autoProg progress
+     cell are unchanged. 'Probable End Date' also leaves ALL_COLS, so
+     Download All CSV + Print All drop it too. The getlastworkflow fetch
+     (loadLastWf) is removed — it fed only this column. */
+  const listHead=`<tr><th>${T('thUnit')}</th><th>${T('thTask')}</th><th>${T('thStatus')}</th><th class="num">${T('thCost')} (BDT)</th><th>${T('fBst')}</th><th>${T('fMatst')}</th><th>${T('thStart')}</th><th>${T('thFinish')}</th><th>${T('thProgress')}</th><th class="num">${T('thPayment')} (BDT)</th><th>${T('fComment')}</th></tr>`;
   const listRow=r=>{
-    return `<tr class="${isOverdue(r)?'odrow ':''}${selRows.has(String(r.sl))?'selrow ':''}rowclick" onclick="openDetail(${r.sl})" title="Click for details"><td class="dt"><b>${r.unit}</b></td><td>${tname(r.name)}</td><td>${statusChip(r.status)}</td><td class="dt">${esc(r.priority)||'—'}</td><td class="num">${fmtN(r.cost||0)}</td><td class="dt bstcell">${esc(r.bst)||'—'}</td><td>${r.matst?tnameW(r.matst,'sm'):'—'}</td><td class="dt">${fmtD(r.start)}</td><td class="dt">${fmtD(r.due)}</td><td class="dt">${fmtD(r.revised||r.due)}</td><td style="white-space:normal">${progCell(r)}</td><td class="num">${fmtN(r.disb||0)}</td><td>${r.comment?tnameW(r.comment,'sm'):'—'}</td><td class="lwcell">${lastWfCell(r)}</td></tr>`; };
+    return `<tr class="${isOverdue(r)?'odrow ':''}${selRows.has(String(r.sl))?'selrow ':''}rowclick" onclick="openDetail(${r.sl})" title="Click for details"><td class="dt"><b>${r.unit}</b></td><td>${tname(r.name)}</td><td>${statusChip(r.status)}</td><td class="num">${fmtN(r.cost||0)}</td><td class="dt bstcell">${esc(r.bst)||'—'}</td><td>${r.matst?tnameW(r.matst,'sm'):'—'}</td><td class="dt">${fmtD(r.start)}</td><td class="dt">${fmtD(r.revised||r.due)}</td><td style="white-space:normal">${progCell(r)}</td><td class="num">${fmtN(r.disb||0)}</td><td>${r.comment?tnameW(r.comment,'sm'):'—'}</td></tr>`; };
   /* v3: Group by Unit (v2 sections) or Status (status sections). */
   let sections='';
   if(groupBy==='status'){
@@ -1599,12 +1609,8 @@ async function refreshLive(manual, silent, boot){
      guest choice. A guest runs only the public-CSV branch below (the
      getdata branch above needs a token); a login runs getdata. */
   if(!curToken() && !isGuest()){ if(btn) btn.disabled=false; return; }
-  /* v10.65: fire the Last Workflow fetch in parallel with the main fetch
-     (it is a no-op without scriptUrl/token, and re-renders the list when
-     its map lands) instead of waiting one extra round trip after it. The
-     two later loadLastWf(true) calls (getdata + CSV branches) are removed
-     so the action is fetched once per refresh. */
-  loadLastWf(true);
+  /* v10.92: the Last Workflow column is gone, so the getlastworkflow
+     fetch is removed too — no fetch of any kind for it anymore. */
   /* v10.91: workflow-step counts for automatic progress — same pattern
      as loadLastWf (parallel, best-effort, re-renders when the map
      lands); a failure leaves the previous map and autoProg keeps its
@@ -2993,7 +2999,7 @@ async function wfAdd(){
          failed step add must never leave a status the Sheet's workflow
          rows do not justify. Then converge (Stage History picks up the
          logged status change). */
-      if(!wantStatus){ loadWorkflow(true); loadLastWf(true); return; }
+      if(!wantStatus){ loadWorkflow(true); return; }
       wfWriteStatus(r,wantStatus,
         async ()=>{ __untrackPending(String(r.sl)); loadStageLog(true); await loadWorkflow(true); refreshLive(false,true); },
         (e)=>{ wfUndoPhaseStatus(r,prevStatus,wantStatus); loadWorkflow(true);
@@ -3056,7 +3062,7 @@ async function wfSaveEdit(no){
   lwRecomputeFromRows(r.sl); render();
   dtWfEdit=null; wfRefresh(); toast(T('toastWfEdit'),'ok');
   bgWrite(url,q,
-    async ()=>{ await loadWorkflow(true); loadLastWf(true); },
+    async ()=>{ await loadWorkflow(true); },
     (e)=>{ const live=dtWf.find(w=>w===m.row)||dtWf.find(w=>String(w.stepno)===String(m.row.stepno))||m.row; Object.assign(live,prev); wfRefresh();
       /* v10.43: the edit did not save — recompute the cell from the
          restored rows. */
@@ -3103,7 +3109,7 @@ async function wfDel(no){
      changed the status; otherwise keep the plain toast. */
   wfRefresh(); toast(wantStatus?Tf('toastWfDelFlip',{st:wantStatus}):T('toastWfDel'),'ok');
   bgWrite(url,q,
-    ()=>{ if(!wantStatus){ loadWorkflow(true); loadLastWf(true); return; }
+    ()=>{ if(!wantStatus){ loadWorkflow(true); return; }
       /* v10.39: write the phase status ONLY after the delete saved,
          then converge (Stage History picks up the logged change). */
       wfWriteStatus(r,wantStatus,
@@ -3160,8 +3166,11 @@ function allVisibleRows(){
 }
 /* v10.90: 'Probable End Date' label (was 'Due Date') — same column the
    Project List now shows after Start Date; values are the raw Sheet Due
-   Date (r.due), Finish Date the raw Revised Finish Date (r.revised). */
-const ALL_COLS=['SL','Unit','Task','Status','Budget Status','Materials Status','Start Date','Probable End Date','Finish Date','Progress','Tentative Cost (BDT)','Payment (BDT)','Comments'];
+   Date (r.due), Finish Date the raw Revised Finish Date (r.revised).
+   v10.92: 'Probable End Date' leaves ALL_COLS — Download All CSV +
+   Print All drop the column; the data rows drop r.due in the same
+   position, so headers and values stay aligned. */
+const ALL_COLS=['SL','Unit','Task','Status','Budget Status','Materials Status','Start Date','Finish Date','Progress','Tentative Cost (BDT)','Payment (BDT)','Comments'];
 function allCsvText(){
   const L=[];
   let curUnit=null;
@@ -3170,7 +3179,7 @@ function allCsvText(){
       L.push(['UNIT: '+curUnit].concat(Array(ALL_COLS.length-1).fill('')).map(wfCsvCell).join(','));
       L.push(ALL_COLS.map(wfCsvCell).join(','));
     }
-    L.push([r.sl,r.unit,r.name,r.status,r.bst||'',r.matst||'',r.start||'',r.due||'',r.revised||'',autoProg(r)+'%',r.cost||0,r.disb||0,r.comment||''].map(wfCsvCell).join(','));
+    L.push([r.sl,r.unit,r.name,r.status,r.bst||'',r.matst||'',r.start||'',r.revised||'',autoProg(r)+'%',r.cost||0,r.disb||0,r.comment||''].map(wfCsvCell).join(','));
   });
   return L.join('\r\n');
 }
@@ -3189,7 +3198,7 @@ function printAllHtml(){
   const flush=()=>{
     if(!rows.length) return;
     h+=`<div class="unitsec allprint-sec"><h3>${esc(Tf('allPrintUnit',{u:curUnit,n:fmtN(rows.length)}))}</h3><table class="allprint"><tr>${ALL_COLS.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>`+
-      rows.map(r=>`<tr><td>${esc(r.sl)}</td><td>${esc(r.unit)}</td><td>${esc(r.name)}</td><td>${esc(r.status)}</td><td>${esc(r.bst)||'—'}</td><td>${esc(r.matst)||'—'}</td><td>${fmtD(r.start)}</td><td>${fmtD(r.due)}</td><td>${fmtD(r.revised)}</td><td>${autoProg(r)}%</td><td>${fmtN(r.cost||0)}</td><td>${fmtN(r.disb||0)}</td><td>${esc(r.comment)||'—'}</td></tr>`).join('')+`</table></div>`;
+      rows.map(r=>`<tr><td>${esc(r.sl)}</td><td>${esc(r.unit)}</td><td>${esc(r.name)}</td><td>${esc(r.status)}</td><td>${esc(r.bst)||'—'}</td><td>${esc(r.matst)||'—'}</td><td>${fmtD(r.start)}</td><td>${fmtD(r.revised)}</td><td>${autoProg(r)}%</td><td>${fmtN(r.cost||0)}</td><td>${fmtN(r.disb||0)}</td><td>${esc(r.comment)||'—'}</td></tr>`).join('')+`</table></div>`;
     rows=[];
   };
   allVisibleRows().forEach(r=>{ if(r.unit!==curUnit){ flush(); curUnit=r.unit; } rows.push(r); });
