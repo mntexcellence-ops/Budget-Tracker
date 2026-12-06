@@ -13,6 +13,8 @@ body{font-family:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-se
 /* v10.46: sticky header — stays pinned at the top while scrolling, like the
    sidebar; opaque theme background so scrolled content never shows through. */
 .topbar{position:sticky;top:0;z-index:60;background:var(--bg);border:0;border-radius:0;padding:10px 4px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;box-shadow:none;margin-bottom:14px}
+/* v10.97: online-now pill — small green dot + "N online", count only, never names; hidden until the first good count lands. */
+.onpill{display:none;align-items:center;gap:5px;font-size:11px;white-space:nowrap}.onpill .dot{width:8px;height:8px;border-radius:50%;background:#22c55e;display:inline-block}
 /* v10.47: task names stay on one line — first 40 letters + "..." (see shortName;
    v10.57 changed it from 25 words to 40 letters, project names only),
    full name on hover via title. td cap keeps the 13-column table usable;
@@ -597,6 +599,7 @@ tr.lc-row:hover td{background:var(--soft)}
     <div class="live">
     <div style="display:flex;gap:8px;justify-content:flex-end;align-items:center">
     <button id="btnRefresh" onclick="refreshLive(true)" style="background:var(--brand);color:#fff;border:0;border-radius:8px;padding:8px 18px;font-size:12.5px;font-weight:700;cursor:pointer" data-t="refreshBtn"></button>
+    <span class="onpill" id="onlinePill"><span class="dot"></span><span id="onlineCount"></span></span>
     </div>
     <div id="liveStatus" style="margin-top:5px;font-size:11px"></div></div>
   </div>
@@ -932,8 +935,8 @@ viewAsL:'View as',viewTable:'Table',viewGrid:'Grid',
 toastSaved:'Saved!',toastSubAdd:'Subtask added',toastSubDone:'Subtask completed',toastSubReopen:'Subtask reopened',toastSubDel:'Subtask deleted',toastSubEdit:'Subtask updated',toastCmPost:'Comment posted',toastStatus:'Status updated',toastSetup:'Setup saved',
 cfDelSubT:'Delete subtask?',cfDelSubB:'This subtask will be removed from the Sheet. This cannot be undone.',cfCancel:'Cancel',cfDelete:'Delete',
 dtStage:'Stage History',stStageSub:'How this project moved through the stages — and how long each stage lasted',
-wfTitle:'Workflow Steps',wfSub:'Approval and execution steps for this project — who handled each step, when it moved, and how long it took',
-wfProg:'Workflow: {done} / {total}',wfStep:'Step',wfWho:'Who',wfDate:'Delivery Date',wfDays:'Number of Days',wfReceived:'Received Date',wfRef:'Ref / Remark',wfPending:'Pending',wfAddStep:'Add Step',wfWhoPh:'Who',wfRefPh:'Ref / remark',wfGuestNote:'Preview only — not saved. Log in to save workflow steps to the Sheet.',wfGuestLogin:'Log in to add or edit workflow steps.',wfAllDone:'All 24 workflow steps are done — a custom step can still be added below.',lwToday:'Today',lwAgo1:'1d ago',lwAgo:'{n}d ago',lwAllDone:'All done',wfCustom:'Custom step…',wfCustomPh:'Step name',wfCustomCount:'+ {n} custom',wfLegacy:'Earlier step',wfLegacyCount:'+ {n} earlier',wfCustomTitle:'Custom / Earlier Steps',wfCustomDup:'A step with this name already exists',wfPrint:'🖨️ Print',wfExport:'⬇ Export CSV',wfLocalNote:'Preview step — saved locally only, not in the Sheet.',wfDelT:'Delete workflow step?',wfDelB:'This workflow step will be removed from the Sheet. This cannot be undone.',wfDaysN:'{n} days',wfLoading:'⏳ Loading workflow…',wfEdit:'Edit workflow step',wfDel:'Delete workflow step',toastWfAdd:'Workflow step added',toastWfAddFlip:'Workflow step added — status set to {st}',toastWfAddLocal:'Step added as a local preview (not saved)',toastWfDel:'Workflow step deleted',toastWfDelFlip:'Workflow step deleted — status set to {st}',toastWfEdit:'Workflow step updated',
+wfTitle:'Workflow Steps',wfSub:'Approval and execution steps for this project — when each step moved, and how long it took',
+wfProg:'Workflow: {done} / {total}',wfStep:'Step',wfDate:'Delivery Date',wfDays:'Number of Days',wfReceived:'Received Date',wfRef:'Ref / Remark',wfPending:'Pending',wfAddStep:'Add Step',wfRefPh:'Ref / remark',wfGuestNote:'Preview only — not saved. Log in to save workflow steps to the Sheet.',wfGuestLogin:'Log in to add or edit workflow steps.',wfAllDone:'All 24 workflow steps are done — a custom step can still be added below.',lwToday:'Today',lwAgo1:'1d ago',lwAgo:'{n}d ago',lwAllDone:'All done',wfCustom:'Custom step…',wfCustomPh:'Step name',wfCustomCount:'+ {n} custom',wfLegacy:'Earlier step',wfLegacyCount:'+ {n} earlier',wfCustomTitle:'Custom / Earlier Steps',wfCustomDup:'A step with this name already exists',wfPrint:'🖨️ Print',wfExport:'⬇ Export CSV',wfLocalNote:'Preview step — saved locally only, not in the Sheet.',wfDelT:'Delete workflow step?',wfDelB:'This workflow step will be removed from the Sheet. This cannot be undone.',wfDaysN:'{n} days',wfLoading:'⏳ Loading workflow…',wfEdit:'Edit workflow step',wfDel:'Delete workflow step',toastWfAdd:'Workflow step added',toastWfAddFlip:'Workflow step added — status set to {st}',toastWfAddLocal:'Step added as a local preview (not saved)',toastWfDel:'Workflow step deleted',toastWfDelFlip:'Workflow step deleted — status set to {st}',toastWfEdit:'Workflow step updated',
 prTaskId:'Task ID',prEbs:'EBS Req No.',prPo:'PO / WO No.',prCost:'Tentative Cost (CS)',prStage:'Stage',prDone:'Done',prInProg:'In Progress',prFooter:'Budget Tracker — Workflow Sheet · {d}',
 stSeedNote:'Seeded from the start date — no stage changes have been logged yet. The first status change made from this dashboard will start the real log.',
 stCurrentStage:'Current stage',stStarted:'Started',stInStage:'{n} days in this stage',stDaysIn:'{n} days in {f}',stEndDate:'End Date',stSubStep:'Subtasks',
@@ -1181,9 +1184,12 @@ function avatarHtml(name,sz){ sz=sz||24; return `<span class="avt" style="width:
    script only writes prog when sent, so the Sheet column simply goes
    stale and harmless).
    Also v10.91: the workflow table's Who column is removed everywhere
-   it rendered (on-screen table, detail print, workflow CSV) — Who is
-   still collected by the Add Step form and the edit row's Who input,
-   still stored in the Sheet, and still used by the mail's "Done by".
+   it rendered (on-screen table, detail print, workflow CSV).
+   v10.98: Who is gone entirely (his order 2026-12-06) — the Add Step
+   form and the edit row lose the Who input, no who key is sent in any
+   workflow payload or kept in the workflow model, and no Who name is
+   displayed anywhere. The script v4.31 (live as Version 33) ignores a
+   sent who anyway, so nothing is lost server-side either.
    And "Latest Comment" is now labelled "Comments" (STR fComment /
    dtComment, ALL_COLS). The Project List's Progress cell allows
    wrapping so the bar + % fit (v10.92: 11 columns now — Priority,
@@ -1634,6 +1640,30 @@ function whoamiRestore(){ const u=scriptUrl(), t=curToken(); if(!u||!t) return;
   fetch(u+'?'+new URLSearchParams({action:'whoami',token:t,cb:Date.now()}),{redirect:'follow'}).then(r=>r.json()).then(j=>{
     if(j&&j.ok&&j.unit){ window.__allowedUnit=j.unit; window.__sessionToken=t; saveStepLogin(j); render(); }
   }).catch(()=>{}); }
+/* ── v10.97: online-now count (his request 2026-12-06, "just the count") —
+   the topbar shows how many sessions are online (green dot + "N online"),
+   never names, never a list. Each logged-in dashboard heartbeats the
+   script every 60 s (action heartbeat, same transport as whoami);
+   getonline (no token needed) returns only the count. A failed call is
+   silent — the last good count stays, and with no good count yet the pill
+   stays hidden (a failed call is not zero users). Before script v4.32 is
+   deployed the actions do not exist, so the pill simply stays hidden and
+   the dashboard is otherwise unchanged. Guests never heartbeat (no token)
+   but still see the count. */
+var __onlineTimer=null;
+function showOnlineCount(n){ const p=document.getElementById('onlinePill'), c=document.getElementById('onlineCount');
+  if(!p||!c) return;
+  if(typeof n!=='number'||n<0){ p.style.display='none'; return; }
+  c.textContent=n+' online'; p.style.display='inline-flex'; }
+function onlineTick(){ const u=scriptUrl(); if(!u) return;
+  const t=curToken();
+  if(t){ fetch(u+'?'+new URLSearchParams({action:'heartbeat',token:t,cb:Date.now()}),{redirect:'follow'}).then(r=>r.json()).catch(()=>{}); }
+  fetch(u+'?'+new URLSearchParams({action:'getonline',cb:Date.now()}),{redirect:'follow'}).then(r=>r.json()).then(j=>{
+    if(j&&j.ok&&typeof j.online==='number') showOnlineCount(j.online);
+  }).catch(()=>{}); }
+function startOnline(){ stopOnline(); onlineTick(); __onlineTimer=setInterval(onlineTick,60000); }
+function stopOnline(){ if(__onlineTimer){ clearInterval(__onlineTimer); __onlineTimer=null; }
+  const p=document.getElementById('onlinePill'); if(p) p.style.display='none'; }
 /* v10.29: silent=true runs a background refresh — no skeleton, no
    "Fetching…" status, and on failure the local (just-saved) values stay
    with only a small non-blocking toast. Used after saves so "Saved" shows
@@ -2676,7 +2706,7 @@ function wfTableHtml(r,which){
     const w=m.row, dated=w&&parseD(w.date||'');
     if(canRow(m)&&dtWfEdit===m.no){
       const nameCell=m.custom?`<input type="text" id="wfEName" class="efinput" style="min-width:140px" value="${esc(m.name)}">`:esc(m.name);
-      return `<tr class="wf-done"><td class="wfstep-no">${m.no}</td><td>${nameCell}<br><input type="text" id="wfEWho" class="efinput" style="min-width:110px;margin-top:4px" placeholder="${T('wfWhoPh')}" value="${esc(w.who||'')}"></td><td><input type="date" id="wfERecv" class="efinput" style="max-width:150px" value="${toISODate(wfReceivedRaw(model,idx))}" oninput="wfEditDaysLive()"></td><td id="wfEDays">${wfDaysBetween(wfReceivedRaw(model,idx), w.date||'')}</td><td><input type="date" id="wfEDate" class="efinput" style="max-width:150px" value="${toISODate(w.date||'')}" oninput="wfEditDaysLive()"></td><td><input type="text" id="wfERef" class="efinput" style="min-width:110px" value="${esc(w.ref||'')}"></td><td style="white-space:nowrap"><button class="entrybtn" onclick="wfSaveEdit(${m.no})">${T('stSave')}</button> <button class="entrybtn off" onclick="wfCancelEdit()">${T('cfCancel')}</button></td></tr>`;
+      return `<tr class="wf-done"><td class="wfstep-no">${m.no}</td><td>${nameCell}</td><td><input type="date" id="wfERecv" class="efinput" style="max-width:150px" value="${toISODate(wfReceivedRaw(model,idx))}" oninput="wfEditDaysLive()"></td><td id="wfEDays">${wfDaysBetween(wfReceivedRaw(model,idx), w.date||'')}</td><td><input type="date" id="wfEDate" class="efinput" style="max-width:150px" value="${toISODate(w.date||'')}" oninput="wfEditDaysLive()"></td><td><input type="text" id="wfERef" class="efinput" style="min-width:110px" value="${esc(w.ref||'')}"></td><td style="white-space:nowrap"><button class="entrybtn" onclick="wfSaveEdit(${m.no})">${T('stSave')}</button> <button class="entrybtn off" onclick="wfCancelEdit()">${T('cfCancel')}</button></td></tr>`;
     }
     const acts=canRow(m)&&w?`<button class="subedit" title="${T('wfEdit')}" onclick="wfEdit(${m.no})">✏️</button><button class="subdel" title="${T('wfDel')}" onclick="wfDel(${m.no})">✕</button>`:'';
     return `<tr class="${dated?'wf-done':'wf-pending'}"><td class="wfstep-no">${m.no}</td><td>${esc(m.name)}${m.legacy?` <span style="font-size:11px;color:var(--muted)">(${T('wfLegacy')})</span>`:m.custom?` <span style="font-size:11px;color:var(--muted)">(${T('wfCustom').replace('…','')})</span>`:''}${w&&w.local?` <span style="font-size:11px;color:var(--muted)">(${T('wfPending')})</span>`:''}</td><td>${wfReceivedText(model,idx)}</td><td>${wfDaysText(model,idx)}</td><td>${dated?fmtD(w.date):'—'}</td><td>${w&&w.ref?esc(w.ref):'—'}</td>${(canE||isStepMode())?`<td style="white-space:nowrap">${acts}</td>`:''}</tr>`;
@@ -2684,9 +2714,9 @@ function wfTableHtml(r,which){
   /* v10.70: LC row — clickable, between step 22 and 23 in section B only.
      It is NOT a chain step (no number, no dates, no workflow behavior). */
   if(which===1){ const i22=rows.findIndex(m=>m.no===22); if(i22>=0) parts.splice(i22+1,0,lcRowHtml(r)); }
-  /* v10.91: the Who column is gone from this table (display only) — the
-     edit row still carries a Who input under the step name, and the Add
-     Step form still has its Who input; Who stays stored in the Sheet. */
+  /* v10.91: the Who column is gone from this table (display only).
+     v10.98: Who is gone entirely — the edit row and the Add Step form
+     lose the Who input, and no who key is sent or kept anymore. */
   return `<div class="wfscroll"><table class="wftable"><tr><th>#</th><th>${T('wfStep')}</th><th>${T('wfReceived')}</th><th>${T('wfDays')}</th><th>${T('wfDate')}</th><th>${T('wfRef')}</th>${(canE||isStepMode())?'<th></th>':''}</tr>`+parts.join('')+`</table></div>`;
 }
 /* v10.34: the Add Step form is ONE shared form below all three blocks
@@ -2703,7 +2733,7 @@ function wfAddFormHtml(r){
     const mine=model.find(m=>!m.custom&&m.no===myStepNo());
     if(!mine||(mine.row&&parseD(mine.row.date||''))) return '';
     const recvDef=wfReceivedIso(model, model.findIndex(m=>m.no===mine.no));
-    return `<div class="wfadd"><select id="wfStepSel" class="efinput"><option value="${mine.no}">${mine.no}. ${esc(mine.name)}</option></select><input type="text" id="wfWho" class="efinput" placeholder="${T('wfWhoPh')}" oninput="window.__wfFormTouched=true"><input type="date" id="wfRecv" class="efinput" value="${toISODate(recvDef)}" oninput="window.__wfFormTouched=true"><input type="date" id="wfDate" class="efinput" value="${toISODate(todayMid())}" oninput="window.__wfFormTouched=true"><input type="text" id="wfRef" class="efinput" placeholder="${T('wfRefPh')}" oninput="window.__wfFormTouched=true"><button class="entrybtn" onclick="wfAdd()">${T('wfAddStep')}</button></div><div id="wfMsg" class="fsmsg" style="padding:6px 0"></div>`;
+    return `<div class="wfadd"><select id="wfStepSel" class="efinput"><option value="${mine.no}">${mine.no}. ${esc(mine.name)}</option></select><input type="date" id="wfRecv" class="efinput" value="${toISODate(recvDef)}" oninput="window.__wfFormTouched=true"><input type="date" id="wfDate" class="efinput" value="${toISODate(todayMid())}" oninput="window.__wfFormTouched=true"><input type="text" id="wfRef" class="efinput" placeholder="${T('wfRefPh')}" oninput="window.__wfFormTouched=true"><button class="entrybtn" onclick="wfAdd()">${T('wfAddStep')}</button></div><div id="wfMsg" class="fsmsg" style="padding:6px 0"></div>`;
   }
   if(isGuest()) return `<div style="font-size:12.5px;color:var(--muted);margin-top:8px">${T('wfGuestLogin')}</div>`;
   if(!canE||dtWfState==='loading') return '';
@@ -2714,7 +2744,7 @@ function wfAddFormHtml(r){
   if(!pending.length){ h+=`<div style="font-size:13px;color:var(--muted);margin-top:8px">${T('wfAllDone')}</div>`; }
   /* v10.67: Received defaults to the first pending step's predecessor delivery. */
   const recvDef=pending.length?wfReceivedIso(model, model.findIndex(m=>m.no===pending[0].no)):'';
-  h+=`<div class="wfadd"><select id="wfStepSel" class="efinput" onchange="wfStepSelChange()">${pending.map(m=>`<option value="${m.no}">${m.no}. ${esc(m.name)}</option>`).join('')}<option value="custom">${esc(T('wfCustom'))}</option></select><input type="text" id="wfCustomName" class="efinput" placeholder="${T('wfCustomPh')}" style="display:${pending.length?'none':''}" oninput="window.__wfFormTouched=true"><input type="text" id="wfWho" class="efinput" placeholder="${T('wfWhoPh')}" oninput="window.__wfFormTouched=true"><input type="date" id="wfRecv" class="efinput" value="${toISODate(recvDef)}" oninput="window.__wfFormTouched=true"><input type="date" id="wfDate" class="efinput" value="${toISODate(todayMid())}" oninput="window.__wfFormTouched=true"><input type="text" id="wfRef" class="efinput" placeholder="${T('wfRefPh')}" oninput="window.__wfFormTouched=true"><button class="entrybtn" onclick="wfAdd()">${T('wfAddStep')}</button></div><div id="wfMsg" class="fsmsg" style="padding:6px 0"></div>`;
+  h+=`<div class="wfadd"><select id="wfStepSel" class="efinput" onchange="wfStepSelChange()">${pending.map(m=>`<option value="${m.no}">${m.no}. ${esc(m.name)}</option>`).join('')}<option value="custom">${esc(T('wfCustom'))}</option></select><input type="text" id="wfCustomName" class="efinput" placeholder="${T('wfCustomPh')}" style="display:${pending.length?'none':''}" oninput="window.__wfFormTouched=true"><input type="date" id="wfRecv" class="efinput" value="${toISODate(recvDef)}" oninput="window.__wfFormTouched=true"><input type="date" id="wfDate" class="efinput" value="${toISODate(todayMid())}" oninput="window.__wfFormTouched=true"><input type="text" id="wfRef" class="efinput" placeholder="${T('wfRefPh')}" oninput="window.__wfFormTouched=true"><button class="entrybtn" onclick="wfAdd()">${T('wfAddStep')}</button></div><div id="wfMsg" class="fsmsg" style="padding:6px 0"></div>`;
   return h;
 }
 function wfStepSelChange(){
@@ -2853,7 +2883,7 @@ function lwSetFromRow(sl, row){
   const key=String(sl);
   const prev=lastWfMap[key]||null;
   const dNew=String((row&&row.date)||''), dCur=String((prev&&prev.date)||'');
-  if(!prev||dNew>=dCur) lastWfMap[key]={sl:key,unit:row.unit||'',task:row.task||'',stepno:row.stepno,step:row.step,who:row.who||'',date:row.date||''};
+  if(!prev||dNew>=dCur) lastWfMap[key]={sl:key,unit:row.unit||'',task:row.task||'',stepno:row.stepno,step:row.step,date:row.date||''};
   return prev;
 }
 function lwRestore(sl, prev){
@@ -2866,7 +2896,7 @@ function lwRecomputeFromRows(sl){
   const key=String(sl);
   const rows=wfRows().filter(w=>String(w.sl)===key);
   const best=lwLatest(rows);
-  if(best) lastWfMap[key]={sl:key,unit:best.unit||'',task:best.task||'',stepno:best.stepno,step:best.step,who:best.who||'',date:best.date||''};
+  if(best) lastWfMap[key]={sl:key,unit:best.unit||'',task:best.task||'',stepno:best.stepno,step:best.step,date:best.date||''};
   else delete lastWfMap[key];
 }
 async function loadLastWf(quiet){
@@ -2876,7 +2906,7 @@ async function loadLastWf(quiet){
     const j=await res.json();
     if(!j||!j.ok||!Array.isArray(j.items)) throw new Error((j&&j.error)||'getlastworkflow failed');
     const m={};
-    j.items.forEach(it=>{ if(it&&it.sl!==undefined&&it.sl!==null&&String(it.sl)!==''&&String(it.step||'').trim()) m[String(it.sl)]={sl:String(it.sl),unit:it.unit||'',task:it.task||'',stepno:it.stepno,step:it.step,who:it.who||'',date:it.date||''}; });
+    j.items.forEach(it=>{ if(it&&it.sl!==undefined&&it.sl!==null&&String(it.sl)!==''&&String(it.step||'').trim()) m[String(it.sl)]={sl:String(it.sl),unit:it.unit||'',task:it.task||'',stepno:it.stepno,step:it.step,date:it.date||''}; });
     lastWfMap=m;
   }catch(e){ lastWfMap={}; }
   render();
@@ -2953,13 +2983,12 @@ function lastWfCell(r){
   const step=String(e.step||'').trim();
   if(!step) return '—';
   const n=lwDaysAgo(e.date);
-  const who=String(e.who||'').trim();
   const agoTxt=n===null?'':(n===0?T('lwToday'):n===1?T('lwAgo1'):Tf('lwAgo',{n:fmtN(n)}));
   const next=lwNext(e);
-  const tip=step+(who?' — '+who:'')+(agoTxt?' · '+agoTxt:'')+(next==='ALLDONE'?' · '+T('lwAllDone'):next?' → '+next:'');
+  const tip=step+(agoTxt?' · '+agoTxt:'')+(next==='ALLDONE'?' · '+T('lwAllDone'):next?' → '+next:'');
   let sub='';
-  if(who||agoTxt||next){
-    sub='<div class="lwsub">'+(who?esc(who)+' · ':'')+(agoTxt?'<span class="'+(n!==null&&n>=7?'lw-old':'')+'">'+esc(agoTxt)+'</span>':'')+(next==='ALLDONE'?' · '+esc(T('lwAllDone')):next?' → '+esc(next):'')+'</div>';
+  if(agoTxt||next){
+    sub='<div class="lwsub">'+(agoTxt?'<span class="'+(n!==null&&n>=7?'lw-old':'')+'">'+esc(agoTxt)+'</span>':'')+(next==='ALLDONE'?' · '+esc(T('lwAllDone')):next?' → '+esc(next):'')+'</div>';
   }
   return '<div title="'+esc(tip)+'"><div class="lwstep">'+esc(step)+'</div>'+sub+'</div>';
 }
@@ -2994,9 +3023,8 @@ function wfDupBlockerMsg(no, step){
   const old=model.find(m=>m.custom && m.legacy && m.row && parseInt(m.row.stepno,10)===no);
   if(!old) return null;
   const nm=String((old.row&&old.row.step)||old.name||'').trim();
-  const who=String((old.row&&old.row.who)||'').trim();
   const dt=(old.row&&old.row.date)?fmtD(old.row.date):'';
-  const det='"'+nm+'"'+(who?' — '+who:'')+(dt?', '+dt:'');
+  const det='"'+nm+'"'+(dt?', '+dt:'');
   return 'Step No '+String(no)+' is already used by an earlier entry — '+det+'. That old entry holds this step number, so "'+step+'" cannot be saved yet; a script update will unblock it.';
 }
 async function wfAdd(){
@@ -3016,7 +3044,6 @@ async function wfAdd(){
     no=parseInt(sel.value,10);
     step=WF_STEPS[no-1];
   }
-  const who=((document.getElementById('wfWho')||{}).value||'').trim();
   const date=(document.getElementById('wfDate')||{}).value||'';
   const recv=(document.getElementById('wfRecv')||{}).value||'';
   const ref=((document.getElementById('wfRef')||{}).value||'').trim();
@@ -3037,7 +3064,7 @@ async function wfAdd(){
   /* Guest / snapshot mode: local preview only — nothing is sent anywhere.
      Same numbering as the logged-in path: max(25, maxExisting + 1). */
   if(!url||!tok){
-    const localG={sl:r.sl,unit:r.unit,task:r.name,stepno:isCustom?wfNextCustomNo():no,step,who,date,received:recv,ref,local:true};
+    const localG={sl:r.sl,unit:r.unit,task:r.name,stepno:isCustom?wfNextCustomNo():no,step,date,received:recv,ref,local:true};
     dtWfLocal.push(localG);
     /* v10.43: guest preview — the Last Workflow cell follows the
        preview step too (nothing is sent anywhere). */
@@ -3060,7 +3087,7 @@ async function wfAdd(){
      (server-computed Days / Next Step Date) and the local row is
      swapped out; on failure the local row is removed and the error is
      shown. */
-  const local={sl:r.sl,unit:r.unit,task:r.name,stepno,step,who,date,received:recv,ref,local:true};
+  const local={sl:r.sl,unit:r.unit,task:r.name,stepno,step,date,received:recv,ref,local:true};
   dtWfLocal.push(local);
   /* v10.43: optimistic — the Last Workflow cell follows the new step at
      once (when its date is the latest); rolled back below on failure. */
@@ -3073,7 +3100,7 @@ async function wfAdd(){
   /* v10.63: name the phase flip in the toast when the step actually
      changed the status; otherwise keep the plain toast. */
   toast(wantStatus?Tf('toastWfAddFlip',{st:wantStatus}):T('toastWfAdd'),'ok');
-  const q=new URLSearchParams({token:tok,action:'addworkflow',sl:String(r.sl),unit:r.unit,task:r.name,step,who,date,received:recv,ref});
+  const q=new URLSearchParams({token:tok,action:'addworkflow',sl:String(r.sl),unit:r.unit,task:r.name,step,date,received:recv,ref});
   q.set('stepno',String(stepno));
   bgWrite(url,q,
     ()=>{ dtWfLocal=dtWfLocal.filter(w=>w!==local); bgRelease(key);
@@ -3105,7 +3132,6 @@ async function wfSaveEdit(no){
   const model=wfModel(); const m=model.find(x=>x.no===no); if(!m||!m.row) return;
   if(isStepMode()&&no!==myStepNo()){ toast(T('stepNote'),'err'); return; }
   if(isGuest()){ toast(T('wfGuestLogin'),'err'); return; }
-  const who=((document.getElementById('wfEWho')||{}).value||'').trim();
   const date=(document.getElementById('wfEDate')||{}).value||'';
   const recv=(document.getElementById('wfERecv')||{}).value||'';
   const ref=((document.getElementById('wfERef')||{}).value||'').trim();
@@ -3121,7 +3147,7 @@ async function wfSaveEdit(no){
   const url=scriptUrl(), tok=curToken();
   if(m.row.local){
     const t=dtWfLocal.find(w=>w===m.row)||m.row;
-    if(t){ t.who=who; t.date=date; t.received=recv; t.ref=ref; if(m.custom) t.step=newName; }
+    if(t){ t.date=date; t.received=recv; t.ref=ref; if(m.custom) t.step=newName; }
     /* v10.43: the edited preview step may be the last one — recompute
        the Last Workflow cell from the remaining rows. */
     lwRecomputeFromRows(r.sl); render();
@@ -3130,15 +3156,15 @@ async function wfSaveEdit(no){
   if(!url||!tok){ toast(T('msgNoScript'),'err'); return; }
   /* v10.30: send the row's STORED stepno, not the model number — a legacy
      row's model number (>= 25) differs from its stored stepno. */
-  const q=new URLSearchParams({token:tok,action:'editworkflow',sl:String(r.sl),unit:r.unit,stepno:String((m.row&&m.row.stepno)||no),who,date,received:recv,ref});
+  const q=new URLSearchParams({token:tok,action:'editworkflow',sl:String(r.sl),unit:r.unit,stepno:String((m.row&&m.row.stepno)||no),date,received:recv,ref});
   /* v10.27: editworkflow renames a step via p.step — send the edited name
      for custom steps (fixed steps keep their canonical name). */
   if(m.custom) q.set('step',newName);
   if(m.row.row!==undefined&&m.row.row!==null&&m.row.row!=='') q.set('row',String(m.row.row));
   /* v10.38: optimistic — apply locally at once; the server write runs in
      the background and the edit is rolled back if it fails. */
-  const prev={who:m.row.who,date:m.row.date,received:m.row.received,ref:m.row.ref,step:m.row.step};
-  m.row.who=who; m.row.date=date; m.row.received=recv; m.row.ref=ref; if(m.custom) m.row.step=newName;
+  const prev={date:m.row.date,received:m.row.received,ref:m.row.ref,step:m.row.step};
+  m.row.date=date; m.row.received=recv; m.row.ref=ref; if(m.custom) m.row.step=newName;
   /* v10.43: the edited step may be the last one — recompute the Last
      Workflow cell at once; the success handler converges it below. */
   lwRecomputeFromRows(r.sl); render();
@@ -3737,7 +3763,8 @@ function clearLoginState(){ window.__allowedUnit=''; window.__sessionToken=''; w
 function clearGatedData(){ ['kpis','chBarUnit','chDonutStatus','chDonutCount','chDeadlines','chStartMonth','insights','tblTop','tblList','tblUnit','chBarCost','chDonutPay','sbLists','boardWrap','calGrid','listGrid','fsTable','selBar'].forEach(id=>{ const el=document.getElementById(id); if(el) el.innerHTML=''; });
   ['tblListSub','ovMonthSub','liveStatus','notifBadge','calNoDate','selCount'].forEach(id=>{ const el=document.getElementById(id); if(el) el.textContent=''; });
   const pn=document.getElementById('profileName'); if(pn) pn.textContent=T('profileGuest');
-  const pa=document.getElementById('profileAvt'); if(pa) pa.textContent='G'; }
+  const pa=document.getElementById('profileAvt'); if(pa) pa.textContent='G';
+  const op=document.getElementById('onlinePill'); if(op) op.style.display='none'; }
 /* v10.85: guest UI — the Add Project button, the Setup button and the
    New Project tab are hidden for guests (the panel itself is also
    guarded in toggleFsSettings). */
@@ -3764,7 +3791,7 @@ function openLogin(){ const sc=document.getElementById('loginScreen'); if(!sc) r
   const u=document.getElementById('lgUnit'); if(u) u.focus(); }
 function hideLogin(){ const sc=document.getElementById('loginScreen'); if(sc) sc.style.display='none'; document.body.style.overflow=''; }
 function loginLogoutAction(){
-  clearLoginState(); clearGatedData();
+  stopOnline(); clearLoginState(); clearGatedData();
   ['dtModal','lcModal','fsModal'].forEach(id=>{ const el=document.getElementById(id); if(el) el.style.display='none'; });
   openLogin(); }
 /* v10.85: Continue as Guest — view-only. The login screen hides and the
@@ -3773,7 +3800,7 @@ function loginLogoutAction(){
    canEditUnit / applyGuestUI / the per-section guest notes). */
 function loginGuestAction(){
   window.__guest=true;
-  hideLogin(); bootScopeSnapshot(); refreshLive(false); render(); }
+  hideLogin(); bootScopeSnapshot(); refreshLive(false); render(); startOnline(); }
 /* ── v10.84: boot auth — a stored token is validated (whoami) BEFORE any
    data is rendered or fetched; only a valid token opens the dashboard. A
    stored token that no longer validates is cleared and the login screen
@@ -3784,7 +3811,7 @@ function bootAuth(){
   const u=scriptUrl(), t=curToken();
   if(!u||!t){ openLogin(); return; }
   fetch(u+'?'+new URLSearchParams({action:'whoami',token:t,cb:Date.now()}),{redirect:'follow'}).then(r=>r.json()).then(j=>{
-    if(j&&j.ok&&j.unit){ window.__allowedUnit=j.unit; window.__sessionToken=t; saveStepLogin(j); bootScopeSnapshot(); render(); refreshLive(false,false,true); }
+    if(j&&j.ok&&j.unit){ window.__allowedUnit=j.unit; window.__sessionToken=t; saveStepLogin(j); bootScopeSnapshot(); render(); refreshLive(false,false,true); startOnline(); }
     else { clearLoginState(); openLogin(); }
   }).catch(()=>{ openLogin(); loginSay(T('loginNetFail'),'err'); });
 }
@@ -3802,7 +3829,7 @@ function loginSubmit(){
       fsSet('cu-entry-token',tok); fsSet('cu-allowed-unit',j.unit);
       loginSay(j.unit==='ALL'?T('msgSetupSavedAll'):Tf('msgSetupSavedUnit',{u:j.unit}),'ok');
       toast(T('toastSetup'),'ok');
-      hideLogin(); bootScopeSnapshot(); refreshLive(false); render();
+      hideLogin(); bootScopeSnapshot(); refreshLive(false); render(); startOnline();
     } else { const m=(j && j.error)?j.error:T('msgWrongToken'); loginSay(m,'err'); toast(m,'err'); }
   }).catch(()=>{ if(btn) btn.disabled=false; loginSay(T('loginNetFail'),'err'); });
 }
@@ -3819,7 +3846,7 @@ function fsSaveSetup(){ const uEl=document.getElementById('fsUrl'), tEl=document
       if(rem){ fsSet('cu-entry-token',tok); fsSet('cu-allowed-unit',j.unit); }
       fsSay(j.unit==='ALL'?T('msgSetupSavedAll'):Tf('msgSetupSavedUnit',{u:j.unit}),'ok');
       toast(T('toastSetup'),'ok');
-      refreshLive(false);
+      refreshLive(false); startOnline();
     } else { const m=(j && j.error)?j.error:T('msgWrongToken'); fsSay(m,'err'); toast(m,'err'); }
     render(); renderFsTable();
   }).catch(()=>{ fsSay(T('msgSetupSaved'),'ok'); toast(T('toastSetup'),'ok'); render(); renderFsTable(); }); }
