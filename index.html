@@ -670,7 +670,7 @@ tr.lc-row:hover td{background:var(--soft)}
       </div>
       <div id="view-list" class="view">
         <section class="grid">
-          <div class="card s12"><h3><i>▤</i><span data-t="listT"></span></h3><div class="s" id="tblListSub"></div><div class="gbrow"><div class="gbwrap"><span data-t="groupByL"></span><div class="efseg" style="width:230px"><button id="gbUnit" class="on" onclick="setGroupBy('unit')" data-t="groupUnit"></button><button id="gbStatus" onclick="setGroupBy('status')" data-t="groupStatus"></button></div></div><div class="gbwrap"><span data-t="viewAsL"></span><div class="efseg" style="width:230px"><button id="lvTable" class="on" onclick="setListMode('table')" data-t="viewTable"></button><button id="lvGrid" onclick="setListMode('grid')" data-t="viewGrid"></button></div></div><div class="gbwrap"><button class="fsbtn" onclick="downloadAllCsv()" title="All visible tasks, grouped by unit, ignoring list filters" data-t="dlAll"></button><button class="fsbtn" onclick="printAll()" title="All visible tasks, grouped by unit, ignoring list filters" data-t="prAll"></button></div></div><div class="tblscroll" id="tblList"></div><div id="listGrid" style="display:none"></div></div>
+          <div class="card s12"><h3><i>▤</i><span data-t="listT"></span></h3><div class="s" id="tblListSub"></div><div class="gbrow"><div class="gbwrap"><span data-t="groupByL"></span><div class="efseg" style="width:230px"><button id="gbUnit" class="on" onclick="setGroupBy('unit')" data-t="groupUnit"></button><button id="gbStatus" onclick="setGroupBy('status')" data-t="groupStatus"></button></div></div><div class="gbwrap"><span data-t="viewAsL"></span><div class="efseg" style="width:230px"><button id="lvTable" class="on" onclick="setListMode('table')" data-t="viewTable"></button><button id="lvGrid" onclick="setListMode('grid')" data-t="viewGrid"></button></div></div><div class="gbwrap"><button class="fsbtn" onclick="downloadAllXlsx()" title="All visible tasks, ignoring list filters — Excel file" data-t="dlAll"></button><button class="fsbtn" onclick="printAll()" title="All visible tasks, grouped by unit, ignoring list filters" data-t="prAll"></button></div></div><div class="tblscroll" id="tblList"></div><div id="listGrid" style="display:none"></div></div>
         </section>
       </div>
       <div id="view-board" class="view">
@@ -3236,9 +3236,11 @@ function wfExportCsv(){
   setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
 /* ── v10.70: Download All / Print All — every task the current login can
-   see (D.rows is already login-scoped at boot / by the script), grouped by
-   unit in D.units order then SL. The list's search and filters are
-   deliberately ignored; the button titles say so. ── */
+   see (D.rows is already login-scoped at boot / by the script), in
+   D.units order then SL. The list's search and filters are deliberately
+   ignored; the button titles say so. v10.96: Download All is a real .xlsx
+   (one flat table, no unit sections — the reference format); Print All
+   keeps its per-unit sections. ── */
 function allVisibleRows(){
   const order={}; (D.units||[]).forEach((u,i)=>{ order[u]=i; });
   const rows=[...D.rows];
@@ -3253,25 +3255,159 @@ function allVisibleRows(){
    Print All drop the column; the data rows drop r.due in the same
    position, so headers and values stay aligned. */
 const ALL_COLS=['SL','Unit','Task','Status','Budget Status','Materials Status','Start Date','Finish Date','Progress','Tentative Cost (BDT)','Payment (BDT)','Comments'];
-function allCsvText(){
-  const L=[];
-  let curUnit=null;
-  allVisibleRows().forEach(r=>{
-    if(r.unit!==curUnit){ curUnit=r.unit;
-      L.push(['UNIT: '+curUnit].concat(Array(ALL_COLS.length-1).fill('')).map(wfCsvCell).join(','));
-      L.push(ALL_COLS.map(wfCsvCell).join(','));
-    }
-    L.push([r.sl,r.unit,r.name,r.status,r.bst||'',r.matst||'',r.start||'',r.revised||'',autoProg(r)+'%',r.cost||0,r.disb||0,r.comment||''].map(wfCsvCell).join(','));
-  });
-  return L.join('\r\n');
+/* ── v10.96: Download All is now a real .xlsx (the old CSV path is gone) in the
+   reference file's format (Budget_Tracker_All_Projects_2026-12-05.xlsx): Dekkoisho
+   Group title block, Excel Table "Table1" with SUBTOTAL totals over Tentative Cost +
+   Payment, same column widths, real Excel dates (d-mmm-yy), Progress as 0-1 fractions
+   (0%), gold header (FFC000), dataBar on Progress. Columns are the CURRENT system
+   columns (ALL_COLS: SL first, Comments last) — nothing removed from the system
+   appears here: NO Probable End Date, NO Priority, 'Comments' not 'Latest Comment'.
+   Data = allVisibleRows() (live rows, login-scoped, D.units order then SL, list
+   filters ignored — same scope as the old CSV). The file is hand-built as a ZIP of
+   XML (stored entries, no compression) so there is no CDN/library dependency and the
+   styling stays exact; verified by openpyxl + LibreOffice before shipping. Print All
+   is unchanged (keeps its unit sections). ── */
+function xlsxEsc(s){ return String(s==null?'':s).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F&<>]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]||'')); }
+  // v10.96: reuse the dashboard's own parseD (M/D/YYYY per v10.16, ISO,
+  // Apps Script date strings) so the Excel dates mean exactly what the
+  // list shows; UTC components keep the serial timezone-proof.
+function xlsxDateSerial(v){ const d=parseD(v); if(!d) return null; return Math.round((Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())-Date.UTC(1899,11,30))/864e5); }
+const XCRC_T=(()=>{ const t=new Uint32Array(256); for(let n=0;n<256;n++){ let c=n; for(let k=0;k<8;k++) c=c&1?0xEDB88320^(c>>>1):c>>>1; t[n]=c>>>0; } return t; })();
+function xlsxCrc32(u8){ let c=0xFFFFFFFF; for(let i=0;i<u8.length;i++) c=XCRC_T[(c^u8[i])&0xFF]^(c>>>8); return (c^0xFFFFFFFF)>>>0; }
+function xlsxZip(files){
+  const enc=new TextEncoder();
+  const dosTime=0, dosDate=((2026-1980)<<9)|(12<<5)|6; // 2026-12-06
+  const parts=[]; const central=[]; let off=0;
+  const push=(arr,nums)=>{ for(const n of nums) arr.push(n&0xFF); };
+  const u16=v=>{ push(parts,[v&0xFF,(v>>8)&0xFF]); };
+  const u32=v=>{ push(parts,[v&0xFF,(v>>8)&0xFF,(v>>16)&0xFF,(v>>24)&0xFF]); };
+  const bytes=(name,data)=>{ const b=(typeof data==='string')?enc.encode(data):data; const nb=enc.encode(name);
+    const crc=xlsxCrc32(b);
+    // local file header (stored, no compression)
+    push(parts,[0x50,0x4B,0x03,0x04]); u16(20); u16(0x0800); u16(0); u16(dosTime); u16(dosDate); u32(crc); u32(b.length); u32(b.length); u16(nb.length); u16(0);
+    parts.push(...nb); parts.push(...b);
+    central.push({name:nb,crc,size:b.length,off});
+    off+=30+nb.length+b.length;
+  };
+  for(const [name,data] of files) bytes(name,data);
+  const cdStart=off;
+  const cparts=[];
+  const cu16=v=>{ push(cparts,[v&0xFF,(v>>8)&0xFF]); };
+  const cu32=v=>{ push(cparts,[v&0xFF,(v>>8)&0xFF,(v>>16)&0xFF,(v>>24)&0xFF]); };
+  for(const e of central){
+    push(cparts,[0x50,0x4B,0x01,0x02]); cu16(20); cu16(20); cu16(0x0800); cu16(0); cu16(dosTime); cu16(dosDate); cu32(e.crc); cu32(e.size); cu32(e.size); cu16(e.name.length); cu16(0); cu16(0); cu16(0); cu16(0); cu32(0); cu32(e.off);
+    cparts.push(...e.name);
+  }
+  const cdSize=cparts.length;
+  push(cparts,[0x50,0x4B,0x05,0x06]); cu16(0); cu16(0); cu16(central.length); cu16(central.length); cu32(cdSize); cu32(cdStart); cu16(0);
+  return new Blob([new Uint8Array([...parts,...cparts])],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
 }
-function downloadAllCsv(){
-  const blob=new Blob([allCsvText()],{type:'text/csv;charset=utf-8'});
+
+const X_STYLES=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="[$-409]d\\-mmm\\-yy;@"/><numFmt numFmtId="167" formatCode="_(* #,##0_);_(* \\(#,##0\\);_(* &quot;-&quot;??_);_(@_)"/></numFmts><fonts count="5"><font><sz val="11"/><color rgb="FF000000"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="11"/><color rgb="FF000000"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="12"/><color rgb="FF000000"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="22"/><color rgb="FF000000"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="11"/><color rgb="FF3F3F3F"/><name val="Calibri"/><family val="2"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFC000"/><bgColor rgb="FFFFC000"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor rgb="FFFFFFFF"/></patternFill></fill></fills><borders count="10"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FF000000"/></left><right style="thin"><color rgb="FF000000"/></right><top style="thin"><color rgb="FF000000"/></top><bottom style="thin"><color rgb="FF000000"/></bottom><diagonal/></border><border><left/><right style="thin"><color rgb="FF000000"/></right><top style="thin"><color rgb="FF000000"/></top><bottom style="thin"><color rgb="FF000000"/></bottom><diagonal/></border><border><left style="thin"><color rgb="FF000000"/></left><right/><top style="thin"><color rgb="FF000000"/></top><bottom style="thin"><color rgb="FF000000"/></bottom><diagonal/></border><border><left style="thin"><color rgb="FF000000"/></left><right style="thin"><color rgb="FF000000"/></right><top/><bottom style="thin"><color rgb="FF000000"/></bottom><diagonal/></border><border><left style="thin"><color rgb="FF000000"/></left><right/><top/><bottom style="thin"><color rgb="FF000000"/></bottom><diagonal/></border><border><left/><right style="thin"><color rgb="FF000000"/></right><top/><bottom style="thin"><color rgb="FF000000"/></bottom><diagonal/></border><border><left style="thin"><color rgb="FF000000"/></left><right style="thin"><color rgb="FF000000"/></right><top style="thin"><color rgb="FF000000"/></top><bottom/><diagonal/></border><border><left style="thin"><color rgb="FF000000"/></left><right/><top style="thin"><color rgb="FF000000"/></top><bottom/><diagonal/></border><border><left/><right style="thin"><color rgb="FF000000"/></right><top style="thin"><color rgb="FF000000"/></top><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="33"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment wrapText="1"/></xf><xf numFmtId="164" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="1" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyAlignment="1"><alignment wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="3" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="7" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="8" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="6" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="4" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="5" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="center" wrapText="1"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" wrapText="1"/></xf><xf numFmtId="164" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyAlignment="1"><alignment horizontal="center" wrapText="1"/></xf><xf numFmtId="164" fontId="1" fillId="2" borderId="4" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="7" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="9" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="9" fontId="0" fillId="0" borderId="7" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="167" fontId="2" fillId="3" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="167" fontId="2" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="2" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="9" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles><tableStyles count="0" defaultTableStyle="TableStyleMedium2" defaultPivotStyle="PivotStyleLight16"/></styleSheet>`;
+
+const X_SHEET='Budget_Tracker_All_Projects_202';
+const X_TITLE2='Dekkoisho Group';
+const X_TITLE3='Corporate office : The Forum,\nTower-2, Level 16-19 ,187, 188/B, Bir Uttam Shawkat Sarak,Tejgaon, Dhaka-1208, Bangladesh';
+const X_TITLE4='Development, Compliance Works and Tentative Budget for the different factories in DEKKO ISHO Group';
+const X_COLS=[
+  {w:2.77734375}, // A spacer
+  {w:9.5546875,s:1},   // B SL
+  {w:9.5546875,s:2},   // C Unit
+  {w:59.21875,s:2},    // D Task
+  {w:10.6640625,s:2},  // E Status
+  {w:26.6640625,s:2},  // F Budget Status
+  {w:16.33203125,s:2}, // G Materials Status
+  {w:11.21875,s:20},   // H Start Date
+  {w:15.21875,s:20},   // I Finish Date
+  {w:14.5546875,s:19}, // J Progress
+  {w:17.21875,s:2},    // K Tentative Cost (BDT)
+  {w:15.5546875,s:2},  // L Payment (BDT)
+  {w:40.5546875,s:2},  // M Comments
+];
+const X_HEADERS=['SL','Unit','Task','Status','Budget Status','Materials Status','Start Date','Finish Date','Progress','Tentative Cost (BDT)','Payment (BDT)','Comments'];
+
+function xlsxLines(text,width){
+  const n=Math.max(1,Math.ceil(String(text||'').length/Math.max(8,width)));
+  return n;
+}
+function buildXlsx(rows){ // rows: [{sl,unit,name,status,bst,matst,start,revised,prog,cost,disb,comment}]
+  const n=rows.length, last=6+n;
+  let sumCost=0, sumPay=0;
+  rows.forEach(r=>{ sumCost+=(+r.cost||0); sumPay+=(+r.disb||0); });
+  const colXml=X_COLS.map((c,i)=>`<col min="${i+1}" max="${i+1}" width="${c.w}"${c.s!==undefined?` style="${c.s}"`:''} customWidth="1"/>`).join('');
+  const strCell=(ref,s,v)=> (v==null||v==='') ? `<c r="${ref}" s="${s}"/>` : `<c r="${ref}" s="${s}" t="inlineStr"><is><t>${xlsxEsc(v)}</t></is></c>`;
+  const numCell=(ref,s,v)=>`<c r="${ref}" s="${s}"><v>${v}</v></c>`;
+  const emptyCell=(ref,s)=>`<c r="${ref}" s="${s}"/>`;
+  const titleRow=(r,s,txt)=>{ let x=`<row r="${r}" spans="3:14" ht="${r===2?'28.8':r===3?'31.8':'24.6'}">`; x+=strCell('C'+r,s,txt); for(let c=4;c<=14;c++) x+=`<c r="${String.fromCharCode(64+c)}${r}" s="${s}"/>`; return x+'</row>'; };
+  let sd=`<row r="2" spans="3:14" ht="28.8">`+strCell('C2',29,X_TITLE2)+`<c r="D2" s="29"/><c r="E2" s="29"/><c r="F2" s="29"/><c r="G2" s="29"/><c r="H2" s="29"/><c r="I2" s="29"/><c r="J2" s="29"/><c r="K2" s="29"/><c r="L2" s="29"/><c r="M2" s="29"/><c r="N2" s="29"/></row>`;
+  sd+=titleRow(3,4,X_TITLE3); sd+=titleRow(4,5,X_TITLE4);
+  // Totals row 5. With data rows the SUBTOTAL structured references sum the
+  // table columns (cached <v> holds the same sums). With NO data rows the
+  // table is header-only, so Table1[...] is an empty range: Excel returns 0
+  // but LibreOffice resolves it as #REF! — so the totals are literal 0s.
+  sd+= n>0
+    ? `<row r="5" spans="11:12" ht="15.6"><c r="K5" s="27"><f>SUBTOTAL(9,Table1[Tentative Cost (BDT)])</f><v>${sumCost}</v></c><c r="L5" s="28"><f>SUBTOTAL(9,Table1[Payment (BDT)])</f><v>${sumPay}</v></c></row>`
+    : `<row r="5" spans="11:12" ht="15.6"><c r="K5" s="27"><v>0</v></c><c r="L5" s="28"><v>0</v></c></row>`;
+  // header row 6
+  let h=`<row r="6" spans="2:13" s="10" customFormat="1" ht="28.8">`;
+  X_HEADERS.forEach((t,i)=>{
+    const col=String.fromCharCode(66+i); // B..M
+    const s=(i===0)?16:(i===11)?18:((i===6||i===7)?22:17);
+    h+=strCell(col+'6',s,t);
+  });
+  sd+=h+'</row>';
+  rows.forEach((r,idx)=>{
+    const row=7+idx, isLast=(idx===n-1);
+    const L=Math.max(
+      xlsxLines(r.name,58), xlsxLines(r.comment,39), xlsxLines(r.bst,25),
+      xlsxLines(r.matst,15), xlsxLines(r.status,10));
+    const ht=(L<=2)?28.8:14.4*L;
+    const sT=isLast?14:12, sD=isLast?24:23, sP=isLast?26:25, sF=isLast?31:30, sL=isLast?15:13;
+    let x=`<row r="${row}" spans="2:13" s="11" customFormat="1" ht="${ht}">`;
+    const slN=parseInt(r.sl,10);
+    x+= Number.isFinite(slN)? numCell('B'+row,sF,slN) : strCell('B'+row,sF,r.sl==null?'':r.sl);
+    x+=strCell('C'+row,sT,r.unit||'');
+    x+=strCell('D'+row,sT,r.name||'');
+    x+=strCell('E'+row,sT,r.status||'');
+    x+=strCell('F'+row,sT,r.bst||'');
+    x+=strCell('G'+row,sT,r.matst||'');
+    const sS=xlsxDateSerial(r.start), sR=xlsxDateSerial(r.revised);
+    x+= sS==null? emptyCell('H'+row,sD) : numCell('H'+row,sD,sS);
+    x+= sR==null? emptyCell('I'+row,sD) : numCell('I'+row,sD,sR);
+    const p=autoProg(r);
+    x+=numCell('J'+row,sP,(isFinite(p)?p:0)/100);
+    x+=numCell('K'+row,sT,(+r.cost||0));
+    x+=numCell('L'+row,sT,(+r.disb||0));
+    x+=strCell('M'+row,sL,r.comment||'');
+    sd+=x+'</row>';
+  });
+  const cf = n>0 ? `<conditionalFormatting sqref="J7:J${last}"><cfRule type="dataBar" priority="1"><dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FFFFB628"/></dataBar></cfRule></conditionalFormatting>` : '';
+  const sheet=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="B1:N${last}"/><sheetViews><sheetView tabSelected="1" zoomScale="70" workbookViewId="0"><selection activeCell="B7" sqref="B7"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="14.4"/><cols>${colXml}</cols><sheetData>${sd}</sheetData><mergeCells count="3"><mergeCell ref="C2:N2"/><mergeCell ref="C3:N3"/><mergeCell ref="C4:N4"/></mergeCells>${cf}<printOptions horizontalCentered="1"/><pageMargins left="0" right="0" top="0.25" bottom="0.25" header="0.3" footer="0.3"/><pageSetup paperSize="8" scale="84" orientation="landscape"/><tableParts count="1"><tablePart r:id="rId1"/></tableParts></worksheet>`;
+  const tableCols=X_HEADERS.map((t,i)=>`<tableColumn id="${i+1}" name="${xlsxEsc(t)}"/>`).join('');
+  const table=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Table1" displayName="Table1" ref="B6:M${last}" totalsRowShown="0"><autoFilter ref="B6:M${last}"/><tableColumns count="12">${tableCols}</tableColumns><tableStyleInfo showFirstColumn="0" showLastColumn="0" showRowStripes="1" showColumnStripes="0"/></table>`;
+  const wb=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><fileVersion appName="xl" lastEdited="7" lowestEdited="7" rupBuild="24228"/><workbookPr defaultThemeVersion="166925"/><bookViews><workbookView xWindow="0" yWindow="0" windowWidth="23256" windowHeight="12456"/></bookViews><sheets><sheet name="${X_SHEET}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">${X_SHEET}!$B$2:$M$${last}</definedName><definedName name="_xlnm.Print_Titles" localSheetId="0">${X_SHEET}!$2:$6</definedName></definedNames><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`;
+  const ct=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/></Types>`;
+  const rels=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
+  const wbRels=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
+  const shRels=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/></Relationships>`;
+  return xlsxZip([
+    ['[Content_Types].xml',ct],['_rels/.rels',rels],
+    ['xl/workbook.xml',wb],['xl/_rels/workbook.xml.rels',wbRels],
+    ['xl/styles.xml',X_STYLES],['xl/worksheets/sheet1.xml',sheet],
+    ['xl/worksheets/_rels/sheet1.xml.rels',shRels],['xl/tables/table1.xml',table],
+  ]);
+}
+
+function downloadAllXlsx(){
+  const blob=buildXlsx(allVisibleRows());
   const a=document.createElement('a');
   a.href=URL.createObjectURL(blob);
-  a.download='Budget_Tracker_All_Projects_'+toISODate(todayMid())+'.csv';
+  a.download='Budget_Tracker_All_Projects_'+toISODate(todayMid())+'.xlsx';
   document.body.appendChild(a); a.click();
-  setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  // 5 s, not 500 ms: the browser reads the blob URL asynchronously, and
+  // revoking it too early aborts the download (the old CSV was tiny enough
+  // to get away with 500 ms; the .xlsx is bigger).
+  setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 5000);
 }
 function printAllHtml(){
   const d=fmtD(toISODate(todayMid()));
