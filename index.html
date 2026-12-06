@@ -330,6 +330,18 @@ th{padding:8px 10px}
 .vbtab.on{background:transparent;color:#7b68ee;border-bottom-color:#7b68ee}
 [data-theme="dark"] .vbtab.on{color:#b3a6ff;border-bottom-color:#8b7bff}
 .filterbar{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:12px 16px;box-shadow:0 1px 2px var(--shadow);margin-bottom:14px}
+/* ── v10.95: the Project List filter bar stays FROZEN below the sticky
+   topbar while the list scrolls (his order 2026-12-06). Scoped to the list
+   view only via body[data-view] — the bar is one shared element above ALL
+   views, so Board/Calendar/Overview keep the old scrolling bar. The sticky
+   top is the topbar's LIVE height (--fb-top, set by syncFbTop()), so the
+   two bars never overlap on desktop or mobile (the topbar wraps taller on
+   narrow screens). The bar keeps its opaque var(--card) background, so
+   list rows scrolling underneath never show through; position:sticky
+   creates no clipping context, so the dropdown panels (absolute, z-30)
+   still open over the list below. z-index 55 sits under the topbar (60)
+   and above the list content. ── */
+body[data-view="list"] .filterbar{position:sticky;top:var(--fb-top,64px);z-index:55}
 .fb-row{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
 .fb-item{min-width:150px}
 .fb-item.fb-grow{flex:1;min-width:200px}
@@ -564,7 +576,7 @@ tr.lc-row:hover td{background:var(--soft)}
 .skel-block{height:140px;border-radius:var(--radius);background:linear-gradient(90deg,var(--soft2) 25%,var(--soft) 50%,var(--soft2) 75%);background-size:200% 100%;animation:skshimmer 1.2s infinite}
 @keyframes skshimmer{from{background-position:200% 0}to{background-position:-200% 0}}
 @media(max-width:680px){.topsearch{order:10;flex:1 1 100%;max-width:none}.notif-dd{width:320px}}
-</style></head><body>
+</style></head><body data-view="ov">
 <div class="app">
   <div class="topbar">
     <button id="sbToggle" onclick="toggleSidebar()" title="Menu">☰</button>
@@ -1528,7 +1540,7 @@ function render(){
   renderNotif(); renderProfile(); renderListGrid(a);
 }
 let curView='ov';
-function switchView(v){ curView=v;
+function switchView(v){ curView=v; document.body.dataset.view=v; syncFbTop();
   ['ov','list','board','calendar','unit'].forEach(k=>{
     const el=document.getElementById('view-'+k); if(el) el.classList.toggle('on', k===v);
     const nv=document.getElementById('sbnav-'+k); if(nv) nv.classList.toggle('act', k===v); });
@@ -1537,6 +1549,14 @@ function switchView(v){ curView=v;
   if(v==='calendar') renderCal();
   const cs=document.getElementById('cSide'); if(cs) cs.classList.remove('open');
   window.scrollTo({top:0, behavior:'smooth'}); }
+/* v10.95: keep the frozen list filter bar exactly below the sticky topbar —
+   measure the topbar's live height (it wraps taller on narrow screens) and
+   store it as --fb-top for the sticky rule. Re-measured on resize and on
+   load (fonts/images can shift heights) and on every view switch, so the
+   two bars never overlap and never leave a gap. */
+function syncFbTop(){ const tb=document.querySelector('.topbar'); if(tb) document.documentElement.style.setProperty('--fb-top', Math.round(tb.getBoundingClientRect().height)+'px'); }
+window.addEventListener('resize', syncFbTop);
+window.addEventListener('load', syncFbTop);
 function kpiClick(kind){
   if(kind==='overdue'){ selOverdue=true; const fo=document.getElementById('fOverdue'); if(fo) fo.checked=true; render(); switchView('list'); return; }
   if(kind==='all'){ resetAll(); switchView('list'); return; }
@@ -4089,7 +4109,7 @@ function atPrintHtml(){
   return `<h3 style="margin:16px 0 6px">${esc(T('dtAttachments'))}</h3><ul style="font-size:13px;margin:0;padding-left:18px">`+
     dtAt.map(f=>`<li>${esc(f.fileName||'—')}${f.by?` — ${esc(f.by)}`:''}${f.date?` · ${fmtD(f.date)}`:''}</li>`).join('')+`</ul>`;
 }
-buildFilters(); applyTheme(); applyLang(); bootAuth();
+buildFilters(); applyTheme(); applyLang(); bootAuth(); syncFbTop();
 </script>
 <div id="selBar" style="display:none;position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:120;background:#333;color:#fff;border-radius:8px;padding:10px 16px;box-shadow:0 4px 16px rgba(0,0,0,.25);align-items:center;gap:14px;font-size:13px">
   <span id="selCount"></span><button onclick="clearSel()" style="background:#7b68ee;color:#fff;border:0;border-radius:6px;padding:6px 14px;font-size:13px;font-weight:600;cursor:pointer" data-t="selClear"></button>
