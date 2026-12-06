@@ -781,6 +781,7 @@ const SHEET_CSV_URL = 'https://docs.google.com/spreadsheets/d/1LVyKMJRTGdK0Kc3hT
 /* v10.91: WORKFLOW_LOG as a public CSV (same gviz pattern, sheet name
    instead of gid) — the source for automatic-progress step counts. */
 const WF_LOG_CSV_URL = SHEET_CSV_URL.split('&gid=')[0] + '&sheet=WORKFLOW_LOG';
+const SUB_CSV_URL = SHEET_CSV_URL.split('&gid=')[0] + '&sheet=SUBTASKS';
 /* ── v10: built-in script URL (empty until the owner deploys script v4 and
    the /exec URL is embedded here by rebuilding). When set, Setup asks only
    for the 6-digit token — the URL field comes prefilled and read-only. ── */
@@ -1142,21 +1143,33 @@ const AV_PAL=['#7b68ee','#5b8def','#4caf50','#f59e0b','#b07fe8','#e8833a','#38a1
 function avColor(name){ let h=0; for(const c of String(name)) h=(h*31+c.charCodeAt(0))>>>0; return AV_PAL[h%AV_PAL.length]; }
 function initials(name){ const p=String(name||'').trim().split(/\s+/).filter(Boolean); if(!p.length) return '?'; return (p[0][0]+(p[1]?p[1][0]:'')).toUpperCase(); }
 function avatarHtml(name,sz){ sz=sz||24; return `<span class="avt" style="width:${sz}px;height:${sz}px;line-height:${sz}px;font-size:${Math.max(9,Math.round(sz*0.42))}px;background:${avColor(name)}" title="${esc(name)}">${esc(initials(name))}</span>`; }
-/* v10.91: AUTOMATIC progress — the owner overturned the 17 Nov "Progress
-   stays manual" decision. Progress now comes from workflow steps, not
-   the Sheet's Progress column: each of the 24 chain steps is worth
-   50/24, and step 24 (WORK START) being done adds the other 50 — so
-   12 steps, no Work Start = 25%; 23 steps, no Work Start = 48%; all
-   24 steps = 100%; only Work Start = 52%; 0 steps = 0%. The task's
-   Complete status adds NOTHING. Custom steps (stepno >= 25) and
-   retired ("Earlier") steps never count. Counts come from the public
-   WORKFLOW_LOG CSV (same gviz pattern as the Projects CSV), reduced
-   client-side to distinct dated chain steps per SL (loadWfCounts);
-   until that fetch succeeds once, the stored Sheet value (r.prog) is
-   the fallback so the page never breaks on a CSV failure. The manual
-   Progress inputs are gone from the Add / Edit forms and no prog key
-   is sent in add/update payloads anymore (the script only writes prog
-   when sent, so the Sheet column simply goes stale and harmless).
+/* v10.93: AUTOMATIC progress — the owner corrected the v10.91 formula
+   twice. Progress = stepsPart + subPart, capped at 100. stepsPart =
+   round(stepsDone x 50/24): each of the 24 chain steps is worth 50/24
+   and step 24 (WORK START) counts as ONE ordinary step — the v10.91
+   "+50 when step 24 is done" trigger is GONE (the owner saw 100%
+   after Work Start and said that must not happen, so 24 steps with no
+   subtasks = 50%, not 100%). subPart = round(doneSubs x 50 /
+   totalSubs) when the task has subtasks, else 0 — each done subtask
+   is worth 50/totalSubs, so adding an undone subtask dilutes the
+   share (2 of 4 done = 25%; add one undone = 2 of 5 = 20%).
+   OVERRIDE, checked first: a task whose Status is Complete is 100%
+   whatever its steps or subtasks (set manually — Complete is NOT
+   derived from the counts). Custom steps (stepno >= 25) and retired
+   ("Earlier") steps never count. Counts come from the public
+   WORKFLOW_LOG and SUBTASKS CSVs (same gviz pattern as the Projects
+   CSV), reduced client-side per SL (loadWfCounts / loadSubCounts);
+   the SUBTASKS tab's Done column reads "Done"/"Open" and the
+   Projects Sheet's Subtasks column is NOT used (it is ClickUp's own
+   count). If the WORKFLOW_LOG fetch has never succeeded, the stored
+   Sheet value (r.prog) is the fallback — except Complete still
+   overrides to 100%. If the SUBTASKS fetch fails, subPart is 0.
+   The detail's subtask writes keep the counts current (loadSubs
+   syncs the map; toggles sync on confirm/rollback and re-render the
+   list). The manual Progress inputs are gone from the Add / Edit
+   forms and no prog key is sent in add/update payloads anymore (the
+   script only writes prog when sent, so the Sheet column simply goes
+   stale and harmless).
    Also v10.91: the workflow table's Who column is removed everywhere
    it rendered (on-screen table, detail print, workflow CSV) — Who is
    still collected by the Add Step form and the edit row's Who input,
@@ -1166,13 +1179,23 @@ function avatarHtml(name,sz){ sz=sz||24; return `<span class="avt" style="width:
    wrapping so the bar + % fit (v10.92: 11 columns now — Priority,
    Probable End Date and Last Workflow removed). */
 let wfCountMap={}, wfCountsLoaded=false;
+let subCountMap={}, subCountsLoaded=false;
 function wfChainPosOf(name){ const i=WF_STEPS.findIndex(s=>wfNormName(s)===wfNormName(name)); return i>=0?i+1:0; }
-function wfCountFromRows(rows){ const seen={}; (rows||[]).forEach(w=>{ const nm=String(w.step||'').trim(); if(!nm) return; if(!String(w.date||'').trim()) return; const pos=wfChainPosOf(nm); if(pos>=1&&pos<=24) seen[pos]=1; }); return {n:Object.keys(seen).length, ws:!!seen[24]}; }
+function wfCountFromRows(rows){ const seen={}; (rows||[]).forEach(w=>{ const nm=String(w.step||'').trim(); if(!nm) return; if(!String(w.date||'').trim()) return; const pos=wfChainPosOf(nm); if(pos>=1&&pos<=24) seen[pos]=1; }); return Object.keys(seen).length; }
+/* v10.93: subtask counts for one task's detail rows (server rows only —
+   optimistic local previews do not count yet). Rows carry done as a
+   boolean; Done values from the SUBTASKS CSV are reduced separately
+   in loadSubCounts. */
+function subCountFromSubs(subs){ let total=0, done=0; (subs||[]).forEach(s=>{ if(!s||s.local) return; total++; if(s.done) done++; }); return {total, done}; }
+function syncSubCountFromDetail(){ const r=rowBySl(dtRn); if(!r) return; subCountMap[String(r.sl)]=subCountFromSubs(dtSubs); }
 function autoProg(r){
+  if((r.status||'').toLowerCase()==='complete') return 100;
   if(!wfCountsLoaded) return Number(r.prog)||0;
-  const c=wfCountMap[String(r.sl)]||{n:0,ws:false};
-  const done=Math.max(0,Math.min(24,c.n||0));
-  return Math.min(100,Math.max(0,Math.round(done*50/24)+(c.ws?50:0)));
+  const done=Math.max(0,Math.min(24,wfCountMap[String(r.sl)]||0));
+  const steps=Math.round(done*50/24);
+  const s=subCountMap[String(r.sl)]||{total:0,done:0};
+  const subs=s.total>0?Math.round(s.done*50/s.total):0;
+  return Math.min(100,Math.max(0,steps+subs));
 }
 function progCell(row){ const p=autoProg(row);
   return '<span class="pbar"><i style="width:'+Math.min(100,Math.max(0,p))+'%"></i></span> '+p+'%'; }
@@ -1614,8 +1637,10 @@ async function refreshLive(manual, silent, boot){
   /* v10.91: workflow-step counts for automatic progress — same pattern
      as loadLastWf (parallel, best-effort, re-renders when the map
      lands); a failure leaves the previous map and autoProg keeps its
-     stored-prog fallback. */
+     stored-prog fallback. v10.93: subtask counts ride the same way
+     (loadSubCounts); a failure there leaves subPart at 0. */
   loadWfCounts(true);
+  loadSubCounts(true);
   /* v10: when logged in (script URL + token saved), the script's getdata is
      the live source — it returns ONLY the caller's unit's rows, with
      canonical units. Before login / without a script, the public CSV +
@@ -1798,6 +1823,9 @@ async function loadSubs(quiet){
        (a second add still in flight) — deduped by subtask name. */
     const pending=dtSubs.filter(s=>s.local && !fresh.some(f=>String(f.subtask||'').trim().toLowerCase()===String(s.subtask||'').trim().toLowerCase()));
     dtSubs=fresh.concat(pending);
+    /* v10.93: keep this task's subtask counts current from its loaded
+       rows (server rows only — unsaved local previews do not count). */
+    syncSubCountFromDetail();
   }catch(e){ dtSubs=dtSubs.filter(s=>s.local); }
   dtSubsState='idle'; subRefresh(); stageRefresh();
 }
@@ -1820,10 +1848,10 @@ async function subToggle(subrow, checked){
   bgWrite(url,q,
     (j)=>{ bgRelease('subToggle:'+subrow);
       const t=dtSubs.find(x=>x.row===subrow); if(t){ t.done=(j.done!==undefined)?!!j.done:checked; if(j.doneDate!==undefined) t.doneDate=j.doneDate; }
-      subRefresh(); stageRefresh(); },
+      syncSubCountFromDetail(); subRefresh(); stageRefresh(); render(); },
     (e)=>{ bgRelease('subToggle:'+subrow);
       const t=dtSubs.find(x=>x.row===subrow); if(t){ t.done=prevDone; t.doneDate=prevDoneDate; }
-      subRefresh(); stageRefresh(); bgFailToast(e); });
+      syncSubCountFromDetail(); subRefresh(); stageRefresh(); render(); bgFailToast(e); });
 }
 async function subAdd(){
   const r=rowBySl(dtRn); if(!r) return;
@@ -1848,7 +1876,7 @@ async function subAdd(){
   toast(T('toastSubAdd'),'ok');
   const q=new URLSearchParams({token:tok,action:'addsubtask',sl:String(r.sl),unit:r.unit,task:r.name,subtask:name,due,created});
   bgWrite(url,q,
-    ()=>{ bgRelease(key); loadSubs(true); },
+    ()=>{ bgRelease(key); loadSubs(true).then(()=>render()); },
     (e)=>{ bgRelease(key); dtSubs=dtSubs.filter(x=>x!==local); subRefresh(); stageRefresh();
       const m=document.getElementById('subMsg'); if(m){ m.textContent=Tf('msgSaveFail',{e:e.message}); m.className='fsmsg err'; } bgFailToast(e); });
 }
@@ -1874,7 +1902,7 @@ async function subSaveEdit(subrow){
   dtSubEdit=null; subRefresh(); toast(T('toastSubEdit'),'ok');
   const q=new URLSearchParams({token:tok,action:'editsubtask',sl:String(r.sl),unit:r.unit,task:r.name,subrow:String(subrow),subtask:name,due,created});
   bgWrite(url,q,
-    ()=>{ loadSubs(true); },
+    ()=>{ loadSubs(true).then(()=>render()); },
     (e)=>{ const live=dtSubs.find(x=>x.row===subrow)||s; Object.assign(live,prev); subRefresh();
       const m=document.getElementById('subMsg'); if(m){ m.textContent=Tf('msgSaveFail',{e:e.message}); m.className='fsmsg err'; } bgFailToast(e); });
 }
@@ -1897,7 +1925,7 @@ async function subDel(subrow){
   toast(T('toastSubDel'),'ok');
   const q=new URLSearchParams({token:tok,action:'deletesubtask',sl:String(r.sl),unit:r.unit,task:r.name,subrow:String(subrow)});
   bgWrite(url,q,
-    ()=>{ loadSubs(true); },
+    ()=>{ loadSubs(true).then(()=>render()); },
     (e)=>{ dtSubs.splice(Math.min(idx,dtSubs.length),0,s); subRefresh(); stageRefresh();
       const m=document.getElementById('subMsg'); if(m){ m.textContent=Tf('msgSaveFail',{e:e.message}); m.className='fsmsg err'; } bgFailToast(e); });
 }
@@ -2857,9 +2885,40 @@ async function loadWfCounts(quiet){
       if(!String(row[cDate]||'').trim()) continue;
       const pos=wfChainPosOf(nm); if(pos<1||pos>24) continue;
       (sets[sl]=sets[sl]||{})[pos]=1; }
-    const m={}; Object.keys(sets).forEach(sl=>{ m[sl]={n:Object.keys(sets[sl]).length, ws:!!sets[sl][24]}; });
+    const m={}; Object.keys(sets).forEach(sl=>{ m[sl]=Object.keys(sets[sl]).length; });
     wfCountMap=m; wfCountsLoaded=true;
   }catch(e){ /* keep previous map; autoProg falls back to stored prog */ }
+  render();
+}
+/* v10.93: subtask counts for automatic progress — fetches the public
+   SUBTASKS CSV (same gviz pattern as the Projects CSV) and reduces
+   it to {total, done} per SL. Columns are resolved by header name
+   (SL / Subtask / Done) with positional fallback (0 / 3 / 4). Done
+   reads "Done" (case-insensitive); anything else counts as open.
+   Rows with a blank subtask name never count. Runs in parallel with
+   loadWfCounts on every refresh (guest included — the CSV is
+   public); a failure leaves the previous map in place and autoProg
+   keeps subPart at 0. The Projects Sheet's Subtasks column is NOT
+   used here — it is ClickUp's own count. */
+async function loadSubCounts(quiet){
+  try{
+    const res=await fetch(SUB_CSV_URL+'&cb='+Date.now());
+    if(!res.ok) throw new Error('subcsv '+res.status);
+    const raw=parseCSV(await res.text());
+    if(!raw.length) throw new Error('subcsv empty');
+    const h=raw[0].map(x=>normH(x));
+    const cSl=h.indexOf('SL')>=0?h.indexOf('SL'):0;
+    const cSub=h.indexOf('SUBTASK')>=0?h.indexOf('SUBTASK'):3;
+    const cDone=h.indexOf('DONE')>=0?h.indexOf('DONE'):4;
+    const m={};
+    for(let i=1;i<raw.length;i++){ const row=raw[i]; if(!row||!row.length) continue;
+      const sl=String(row[cSl]||'').trim(); if(!sl) continue;
+      if(!String(row[cSub]||'').trim()) continue;
+      const e=m[sl]=m[sl]||{total:0,done:0};
+      e.total++;
+      if(String(row[cDone]||'').trim().toLowerCase()==='done') e.done++; }
+    subCountMap=m; subCountsLoaded=true;
+  }catch(e){ /* keep previous map; autoProg keeps subPart at 0 */ }
   render();
 }
 function lastWfCell(r){
