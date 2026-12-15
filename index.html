@@ -901,7 +901,7 @@ setupUrlL:'Web app URL (ends with /exec)',setupPassL:'Token — 6-digit master/u
 setupPassPh:'Your token',setupRemember:'Remember token on this device',setupSaveBtn:'💾 Save Setup',
 /* v10.83: login screen strings. */
 loginTitle:'Budget <span>Tracker</span>',loginSub:'Dekko ISHO Group · Sign in to continue',
-loginUnitL:'Unit / Step',loginUnitPh:'Choose your unit or step',loginUnitG:'Unit',loginStepG:'Step',loginTokenL:'Token',loginTokenPh:'Enter your token',loginBtn:'Log in',loginGuest:'Continue as Guest',
+loginUnitL:'Unit / Step',loginUnitPh:'Choose your unit or step',loginUnitG:'Unit',loginGroupG:'Factory Head (Group)',loginStepG:'Step',loginTokenL:'Token',loginTokenPh:'Enter your token',loginBtn:'Log in',loginGuest:'Continue as Guest',
 loginLogout:'Log out',loginPickUnit:'❌ Please choose your unit or step first.',
 loginNeedToken:'❌ Enter your token.',loginNetFail:'❌ Could not reach the script — please check your connection and try again.',
 addH:'Add a new project — it will be added to the bottom of the Sheet (SL is assigned automatically). To delete a project, use the Sheet.',
@@ -1695,7 +1695,7 @@ function stopOnline(){ if(__onlineTimer){ clearInterval(__onlineTimer); __online
    a remembered single-unit login sees only that unit's snapshot rows;
    master ('ALL') and guest ('') get no filter. The live fetch replaces
    D.rows afterwards anyway. */
-function bootScopeSnapshot(){ D.rows.forEach(r=>{ if(r.tentative===undefined) r.tentative=r.budget||0; }); const au=allowedUnit(); if(au&&au!=='ALL'&&!isStepMode()) D.rows=D.rows.filter(r=>r.unit===au); }
+function bootScopeSnapshot(){ D.rows.forEach(r=>{ if(r.tentative===undefined) r.tentative=r.budget||0; }); const list=allowedUnits(); if(list) D.rows=D.rows.filter(r=>list.includes(r.unit)); }
 async function refreshLive(manual, silent, boot){
   const st=document.getElementById('liveStatus'), btn=document.getElementById('btnRefresh');
   if(btn) btn.disabled=true;
@@ -1788,8 +1788,8 @@ async function refreshLive(manual, silent, boot){
     let rows=rowsFromCSV(raw);
     /* v10.16: when a unit token is saved, the CSV fallback is token-scoped
        too — a DGL-1 login sees only DGL-1 rows, never other units'. */
-    const au=allowedUnit();
-    if(au && au!=='ALL') rows=rows.filter(r=>r.unit===au);
+    const list=allowedUnits();
+    if(list) rows=rows.filter(r=>list.includes(r.unit));
     if(!rows.length){ if(st) st.textContent=T('liveEmpty'); render(); if(btn) btn.disabled=false; return; }
     D.rows=rows;
     D.units=UNITS_ALL;
@@ -3618,9 +3618,12 @@ function fsSay(msg, cls){ const e=document.getElementById('fsMsg'); if(e){ e.tex
 /* Per-unit lock (UI convenience only — the script enforces it on every save).
    '' = unknown (show everything, server decides); 'ALL' = master; else one unit. */
 function allowedUnit(){ return window.__allowedUnit || fsGet('cu-allowed-unit') || ''; }
+/* v11.03: a factory-head group token unlocks several units — the access
+   value is the comma-joined unit list (script v4.36 GROUP_TOKENS). */
+function allowedUnits(){ const a=allowedUnit(); return (!a||a==='ALL'||isStepMode()) ? null : a.split(',').map(x=>x.trim()).filter(Boolean); }
 function curToken(){ return window.__sessionToken || fsGet('cu-entry-token') || ''; }
 function scriptUrl(){ return EMBEDDED_SCRIPT_URL || fsGet('cu-entry-url') || ''; }
-function canEditUnit(u){ if(!curToken()) return false; /* v10.85: guests are view-only — no token, no edit. */ const a=allowedUnit(); return !a || a==='ALL' || a.toUpperCase()===(u||'').toUpperCase(); }
+function canEditUnit(u){ if(!curToken()) return false; /* v10.85: guests are view-only — no token, no edit. */ const list=allowedUnits(); return !list || list.some(x=>x.toUpperCase()===(u||'').toUpperCase()); }
 /* ── v10.69: per-step tokens (script v4.21) — whoami returns unit
    'STEP:n' (plus step + stepName). The holder sees ALL data but edits
    only their own workflow step; project Add/Edit, board drag, subtasks
@@ -3688,9 +3691,9 @@ function openAddProject(){ if(isGuest()){ toast(T('setupGuest'),'err'); return; 
 function fsBuildAddLists(){
   const us=document.getElementById('faUnit');
   if(us) us.innerHTML=UNITS_ALL.map(u=>`<option>${u}</option>`).join('');
-  const au=allowedUnit();
-  if(us && au && au!=='ALL' && !isStepMode() && !UNITS_ALL.includes(au)) us.innerHTML+=`<option>${au}</option>`;
-  if(us && au && au!=='ALL' && !isStepMode()){ us.value=au; us.disabled=true; }
+  const list=allowedUnits();
+  if(us && list && list.length===1){ us.value=list[0]; us.disabled=true; }
+  else if(us && list){ us.innerHTML=list.map(u=>`<option>${u}</option>`).join(''); us.disabled=false; }
   else if(us) us.disabled=false;
 }
 async function fsAddSave(){
@@ -3774,6 +3777,11 @@ function toggleFsSettings(){ if(isGuest()){ toast(T('setupGuest'),'err'); return
 function buildLoginUnits(){ const s=document.getElementById('lgUnit'); if(!s) return;
   s.innerHTML='<option value="">'+esc(T('loginUnitPh'))+'</option>'
     +'<optgroup label="'+esc(T('loginUnitG'))+'">'+UNITS_ALL.map(u=>`<option value="${esc(u)}">${esc(u)}</option>`).join('')+'</optgroup>'
+    +'<optgroup label="'+esc(T('loginGroupG'))+'">'
+    +'<option value="DGL-1,DGL-2,DGL-Wash">DGL-1 + DGL-2 + DGL-Wash</option>'
+    +'<option value="DRL,DFL">DRL + DFL</option>'
+    +'<option value="AFL,AWL,GGL">AFL + AWL + GGL</option>'
+    +'<option value="AWL,AFL">AWL + AFL</option></optgroup>'
     +'<optgroup label="'+esc(T('loginStepG'))+'">'+WF_STEPS.slice(0,12).map((n,i)=>`<option value="STEP:${i+1}">Step ${i+1} · ${esc(n)}</option>`).join('')+'</optgroup>'; }
 function loginSay(msg, cls){ const e=document.getElementById('loginMsg'); if(e){ e.textContent=msg; e.className='login-msg '+(cls||''); } }
 /* v10.86: token eye toggle — show/hide the token in the login field. */
@@ -4022,7 +4030,7 @@ function renderProfile(){
   const a=allowedUnit();
   /* v10.69: a step token shows its step — "Step 4 · CHECKED & APPROVED
      BY (H/O PROCURMENT)" — so the holder always sees which step they own. */
-  const name = isStepMode() ? Tf('stepChip',{n:myStepNo(),name:myStepName()}) : (a==='ALL' ? T('profileOwner') : (a || T('profileGuest')));
+  const name = isStepMode() ? Tf('stepChip',{n:myStepNo(),name:myStepName()}) : (a==='ALL' ? T('profileOwner') : (a ? a.split(',').join(' + ') : T('profileGuest')));
   el.textContent=name;
   const av=document.getElementById('profileAvt'); if(av) av.textContent=(name||'?')[0].toUpperCase();
 }
@@ -4142,7 +4150,7 @@ function renderCal(){
 }
 /* ── Comments (COMMENTS tab): list + add box in the full-page task view. ── */
 let dtCm=[], dtCmState='idle';
-function cmAuthor(){ const a=allowedUnit(); return a==='ALL' ? 'Owner' : (a || 'Owner'); }
+function cmAuthor(){ const a=allowedUnit(); return a==='ALL' ? 'Owner' : (a ? a.split(',').join(' + ') : 'Owner'); }
 function cmBodyHtml(r){
   let h='';
   if(dtCmState==='loading'){ h+=`<div style="font-size:13px;color:var(--muted)">${T('cmLoading')}</div>`; return h; }
