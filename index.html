@@ -1083,8 +1083,8 @@ function timeSection(r){
   return h;
 }
 function syncBstOptions(){
-  const vals=[...new Set(D.rows.map(r=>r.bst||'').filter(v=>v!==''))].sort();
-  const hasBlank=D.rows.some(r=>!r.bst);
+  const vals=[...new Set(D.rows.map(r=>bstShow(r)).filter(v=>v!==''))].sort();
+  const hasBlank=D.rows.some(r=>!bstShow(r));
   BST_ALL=hasBlank?['',...vals]:vals;
   /* v10.89: selection = current universe minus deliberately-unchecked
      values. A value absent from the current rows simply has no option
@@ -1218,11 +1218,18 @@ function autoProg(r){
   const subs=s.total>0?Math.round(s.done*50/s.total):0;
   return Math.min(100,Math.max(0,steps+subs));
 }
+/* v11.00: Budget Status display — a task at 100% (Complete status, or
+   all steps+subtasks done) shows 'Work Done' instead of the last step
+   it reached (his instruction 2026-12-15). Display only: the stored
+   Sheet value is untouched, so reopening the task brings its step
+   back; the Add/Edit forms keep the stored value. The Budget Status
+   filter matches this displayed value too. */
+function bstShow(r){ return autoProg(r)>=100 ? 'Work Done' : (r.bst||''); }
 function progCell(row){ const p=autoProg(row);
   return '<span class="pbar"><i style="width:'+Math.min(100,Math.max(0,p))+'%"></i></span> '+p+'%'; }
 function agg(){
   const q=(document.getElementById('qSearch')||{}).value.trim().toLowerCase();
-  const rows = D.rows.filter(r => selU.has(r.unit) && selS.has(r.status) && selB.has(r.bst||'')
+  const rows = D.rows.filter(r => selU.has(r.unit) && selS.has(r.status) && selB.has(bstShow(r))
     && (!selOverdue || isOverdue(r))
     && (selProg==='all' || (selProg==='100' ? autoProg(r)===100 : autoProg(r)<100))
     && (!q || r.name.toLowerCase().includes(q) || (r.unit||'').toLowerCase().includes(q)));
@@ -1514,7 +1521,7 @@ function render(){
      (loadLastWf) is removed — it fed only this column. */
   const listHead=`<tr><th>${T('thUnit')}</th><th>${T('thTask')}</th><th>${T('thStatus')}</th><th class="num">${T('thCost')} (BDT)</th><th>${T('fBst')}</th><th>${T('fMatst')}</th><th>${T('thStart')}</th><th>${T('thFinish')}</th><th>${T('thProgress')}</th><th class="num">${T('thPayment')} (BDT)</th><th>${T('fComment')}</th></tr>`;
   const listRow=r=>{
-    return `<tr class="${isOverdue(r)?'odrow ':''}${selRows.has(String(r.sl))?'selrow ':''}rowclick" onclick="openDetail(${r.sl})" title="Click for details"><td class="dt"><b>${r.unit}</b></td><td>${tname(r.name)}</td><td>${statusChip(r.status)}</td><td class="num">${fmtN(r.cost||0)}</td><td class="dt bstcell">${esc(r.bst)||'—'}</td><td>${r.matst?tnameW(r.matst,'sm'):'—'}</td><td class="dt">${fmtD(r.start)}</td><td class="dt">${fmtD(r.revised)}</td><td style="white-space:normal">${progCell(r)}</td><td class="num">${fmtN(r.disb||0)}</td><td>${r.comment?tnameW(r.comment,'sm'):'—'}</td></tr>`; };
+    return `<tr class="${isOverdue(r)?'odrow ':''}${selRows.has(String(r.sl))?'selrow ':''}rowclick" onclick="openDetail(${r.sl})" title="Click for details"><td class="dt"><b>${r.unit}</b></td><td>${tname(r.name)}</td><td>${statusChip(r.status)}</td><td class="num">${fmtN(r.cost||0)}</td><td class="dt bstcell">${esc(bstShow(r))||'—'}</td><td>${r.matst?tnameW(r.matst,'sm'):'—'}</td><td class="dt">${fmtD(r.start)}</td><td class="dt">${fmtD(r.revised)}</td><td style="white-space:normal">${progCell(r)}</td><td class="num">${fmtN(r.disb||0)}</td><td>${r.comment?tnameW(r.comment,'sm'):'—'}</td></tr>`; };
   /* v3: Group by Unit (v2 sections) or Status (status sections). */
   let sections='';
   if(groupBy==='status'){
@@ -1823,7 +1830,7 @@ function renderDetail(){
 }
 function dtViewHtml(r){
   const dl=odDeadline(r);
-  const fields=[[T('thStatus'),statusChip(r.status)],[T('thUnit'),'<b>'+esc(r.unit)+'</b>'],[T('fStart'),fmtD(r.start)],[T('fRevised'),fmtD(r.revised)],[T('fFinishWork'),fmtD(r.finishwork)],[T('thDeadline'),dl?fmtD(r.revised):'—'],[T('fCost'),fmtM(r.cost||0)],[T('fBst'),esc(r.bst)||'—'],[T('fMatst'),esc(r.matst)||'—'],[T('fPayment'),fmtM(r.disb||0)],[T('fTaskId'),esc(r.task_id)||'—']];
+  const fields=[[T('thStatus'),statusChip(r.status)],[T('thUnit'),'<b>'+esc(r.unit)+'</b>'],[T('fStart'),fmtD(r.start)],[T('fRevised'),fmtD(r.revised)],[T('fFinishWork'),fmtD(r.finishwork)],[T('thDeadline'),dl?fmtD(r.revised):'—'],[T('fCost'),fmtM(r.cost||0)],[T('fBst'),esc(bstShow(r))||'—'],[T('fMatst'),esc(r.matst)||'—'],[T('fPayment'),fmtM(r.disb||0)],[T('fTaskId'),esc(r.task_id)||'—']];
   return `<div class="dtsec"><h4>${T('dtFields')}</h4><div class="dtgrid">${fields.map(f=>`<div><b>${f[0]}</b>${f[1]}</div>`).join('')}</div></div>`+
   `<div class="dtsec"><h4>${T('dtTime')}</h4>${timeSection(r)}</div>`+
   `<div class="dtsec" id="dtStageSec"><h4>${T('dtStage')}</h4><div class="tl-note" style="margin:0 0 4px">${T('stStageSub')}</div><div id="dtStageBody">${stageBodyHtml(r)}</div></div>`+
@@ -3244,7 +3251,7 @@ function wfCsvText(r){
   const L=[];
   L.push(['Task',r.name].map(wfCsvCell).join(','));
   L.push(['Unit',r.unit,'SL',r.sl,'Status',r.status].map(wfCsvCell).join(','));
-  L.push(['Tentative Cost (BDT)',r.cost||0,'Payment (BDT)',r.disb||0,'Progress', autoProg(r)+'%','Budget Status',r.bst||'','Materials Status',r.matst||''].map(wfCsvCell).join(','));
+  L.push(['Tentative Cost (BDT)',r.cost||0,'Payment (BDT)',r.disb||0,'Progress', autoProg(r)+'%','Budget Status',bstShow(r),'Materials Status',r.matst||''].map(wfCsvCell).join(','));
   L.push(['Workflow', wfDoneCount(model)+' / '+WF_STEPS.length+(customs?` ${Tf('wfCustomCount',{n:fmtN(customs)})}`:'')+(legacy?` ${Tf('wfLegacyCount',{n:fmtN(legacy)})}`:'')].map(wfCsvCell).join(','));
   L.push('');
   L.push(['Step No','Step','Received Date','Number of Days','Delivery Date','Ref / Remark'].map(wfCsvCell).join(','));
@@ -3385,7 +3392,7 @@ function buildXlsx(rows){ // rows: [{sl,unit,name,status,bst,matst,start,revised
   rows.forEach((r,idx)=>{
     const row=7+idx, isLast=(idx===n-1);
     const L=Math.max(
-      xlsxLines(r.name,58), xlsxLines(r.comment,39), xlsxLines(r.bst,25),
+      xlsxLines(r.name,58), xlsxLines(r.comment,39), xlsxLines(bstShow(r),25),
       xlsxLines(r.matst,15), xlsxLines(r.status,10));
     const ht=(L<=2)?28.8:14.4*L;
     const sT=isLast?14:12, sD=isLast?24:23, sP=isLast?26:25, sF=isLast?31:30, sL=isLast?15:13;
@@ -3395,7 +3402,7 @@ function buildXlsx(rows){ // rows: [{sl,unit,name,status,bst,matst,start,revised
     x+=strCell('C'+row,sT,r.unit||'');
     x+=strCell('D'+row,sT,r.name||'');
     x+=strCell('E'+row,sT,r.status||'');
-    x+=strCell('F'+row,sT,r.bst||'');
+    x+=strCell('F'+row,sT,bstShow(r));
     x+=strCell('G'+row,sT,r.matst||'');
     const sS=xlsxDateSerial(r.start), sR=xlsxDateSerial(r.revised);
     x+= sS==null? emptyCell('H'+row,sD) : numCell('H'+row,sD,sS);
@@ -3442,7 +3449,7 @@ function printAllHtml(){
   const flush=()=>{
     if(!rows.length) return;
     h+=`<div class="unitsec allprint-sec"><h3>${esc(Tf('allPrintUnit',{u:curUnit,n:fmtN(rows.length)}))}</h3><table class="allprint"><tr>${ALL_COLS.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>`+
-      rows.map(r=>`<tr><td>${esc(r.sl)}</td><td>${esc(r.unit)}</td><td>${esc(r.name)}</td><td>${esc(r.status)}</td><td>${esc(r.bst)||'—'}</td><td>${esc(r.matst)||'—'}</td><td>${fmtD(r.start)}</td><td>${fmtD(r.revised)}</td><td>${autoProg(r)}%</td><td>${fmtN(r.cost||0)}</td><td>${fmtN(r.disb||0)}</td><td>${esc(r.comment)||'—'}</td></tr>`).join('')+`</table></div>`;
+      rows.map(r=>`<tr><td>${esc(r.sl)}</td><td>${esc(r.unit)}</td><td>${esc(r.name)}</td><td>${esc(r.status)}</td><td>${esc(bstShow(r))||'—'}</td><td>${esc(r.matst)||'—'}</td><td>${fmtD(r.start)}</td><td>${fmtD(r.revised)}</td><td>${autoProg(r)}%</td><td>${fmtN(r.cost||0)}</td><td>${fmtN(r.disb||0)}</td><td>${esc(r.comment)||'—'}</td></tr>`).join('')+`</table></div>`;
     rows=[];
   };
   allVisibleRows().forEach(r=>{ if(r.unit!==curUnit){ flush(); curUnit=r.unit; } rows.push(r); });
