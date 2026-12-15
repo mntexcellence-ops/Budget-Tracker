@@ -794,8 +794,12 @@ tr.lc-row:hover td{background:var(--soft)}
 const SHEET_CSV_URL = 'https://docs.google.com/spreadsheets/d/1LVyKMJRTGdK0Kc3hTK3wntWi116Sfmwa8WUwIhUiptw/export?format=csv&gid=242356905';
 /* v10.91: WORKFLOW_LOG as a public CSV (same gviz pattern, sheet name
    instead of gid) — the source for automatic-progress step counts. */
-const WF_LOG_CSV_URL = SHEET_CSV_URL.split('&gid=')[0] + '&sheet=WORKFLOW_LOG';
-const SUB_CSV_URL = SHEET_CSV_URL.split('&gid=')[0] + '&sheet=SUBTASKS';
+/* v11.04: WORKFLOW_LOG/SUBTASKS must use the gviz endpoint — the export
+   endpoint ignores &sheet= and returns nothing, which silently zeroed
+   every step-wise progress percentage since v11.01. */
+const GVIZ_CSV_BASE = 'https://docs.google.com/spreadsheets/d/1LVyKMJRTGdK0Kc3hTK3wntWi116Sfmwa8WUwIhUiptw/gviz/tq?tqx=out:csv';
+const WF_LOG_CSV_URL = GVIZ_CSV_BASE + '&sheet=WORKFLOW_LOG';
+const SUB_CSV_URL = GVIZ_CSV_BASE + '&sheet=SUBTASKS';
 /* ── v10: built-in script URL (empty until the owner deploys script v4 and
    the /exec URL is embedded here by rebuilding). When set, Setup asks only
    for the 6-digit token — the URL field comes prefilled and read-only. ── */
